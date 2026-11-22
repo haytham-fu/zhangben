@@ -139,6 +139,7 @@ test('spending from a user wallet does not double-deduct basic or special budget
     tx('2026-09-18', 120, 'expense', 'jar-1'),
     { ...tx('2026-09-18', 80, 'expense', 'jar-1'), bucket: 'special' },
     tx('2026-09-18', 35, 'expense', null),
+    tx('2026-09-18', 200, 'income', 'jar-1'),
   ]);
   const opts = { includeSpecial: true };
   assert.equal(dayNetBasic(s.transactions, '2026-09-18', opts), 35);

@@ -10,7 +10,6 @@ import {
 } from 'date-fns';
 import type { SatMode, Settings, Transaction } from '../types';
 import { normalizeTxDate, parseLocalDate } from './dates';
-import { PIG_WALLET_ID } from './walletConstants';
 
 export function monthKey(date: Date | string): string {
   const d = typeof date === 'string' ? parseLocalDate(date) : date;
@@ -109,7 +108,7 @@ export function isBudgetTrackedExpense(tx: Transaction): boolean {
 }
 
 export function isBudgetIncome(tx: Transaction): boolean {
-  return tx.type === 'income' && tx.walletId !== PIG_WALLET_ID;
+  return tx.type === 'income' && !tx.walletId;
 }
 
 export function filterMonth(txs: Transaction[], ym: string): Transaction[] {

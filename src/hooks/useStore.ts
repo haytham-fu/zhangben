@@ -262,7 +262,7 @@ export function useStore() {
       let wallets = s.wallets;
       if (isBudgetExpense(tx) && tx.walletId) {
         wallets = mapWalletsSpend(wallets, tx.walletId, tx.amountRmb);
-      } else if (tx.type === 'income' && tx.walletId === PIG_WALLET_ID) {
+      } else if (tx.type === 'income' && tx.walletId) {
         wallets = mapWalletsRefund(wallets, tx.walletId, tx.amountRmb);
       }
       wallets = reconcileSettledAcExpense(s.settings, wallets, null, tx);
@@ -293,11 +293,11 @@ export function useStore() {
       if (isSpend) {
         wallets = mapWalletsSpend(wallets, nextTx.walletId, nextTx.amountRmb);
       }
-      if (prev.type === 'income' && prev.walletId === PIG_WALLET_ID) {
-        wallets = mapWalletsSpend(wallets, PIG_WALLET_ID, prev.amountRmb);
+      if (prev.type === 'income' && prev.walletId) {
+        wallets = mapWalletsSpend(wallets, prev.walletId, prev.amountRmb);
       }
-      if (nextTx.type === 'income' && nextTx.walletId === PIG_WALLET_ID) {
-        wallets = mapWalletsRefund(wallets, PIG_WALLET_ID, nextTx.amountRmb);
+      if (nextTx.type === 'income' && nextTx.walletId) {
+        wallets = mapWalletsRefund(wallets, nextTx.walletId, nextTx.amountRmb);
       }
       wallets = reconcileSettledAcExpense(s.settings, wallets, prev, nextTx);
       return {
@@ -332,8 +332,8 @@ export function useStore() {
       let wallets = s.wallets;
       if (isBudgetExpense(prev) && prev.walletId) {
         wallets = mapWalletsRefund(wallets, prev.walletId, prev.amountRmb);
-      } else if (prev.type === 'income' && prev.walletId === PIG_WALLET_ID) {
-        wallets = mapWalletsSpend(wallets, PIG_WALLET_ID, prev.amountRmb);
+      } else if (prev.type === 'income' && prev.walletId) {
+        wallets = mapWalletsSpend(wallets, prev.walletId, prev.amountRmb);
       }
       wallets = reconcileSettledAcExpense(s.settings, wallets, prev, null);
       const usedIds = new Set(prev.pantryUseIds ?? []);

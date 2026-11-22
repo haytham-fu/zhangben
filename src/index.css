@@ -3240,11 +3240,21 @@ html[data-palette="lilac"] {
   font-size: 0.78rem;
 }
 
-/* Mobile-native inputs — >= 16px prevents iOS Safari zoom-on-focus */
+/* Mobile-native inputs — >= 16px prevents iOS Safari zoom-on-focus; clamp native date width */
 .field input,
 .field select,
 .field textarea {
   font-size: max(16px, 1rem);
+}
+
+.field input[type="date"] {
+  -webkit-appearance: none;
+  appearance: none;
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  text-align: left;
 }
 
 /* Category grid — 4 columns so 4-5 char labels never overflow or clip */

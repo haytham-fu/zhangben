@@ -1052,14 +1052,30 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
               </div>
               <div className="field section-gap">
                 <label>收入去向</label>
-                <div className="chip-row">
-                  <button type="button" className={`chip ${walletId !== PIG_WALLET_ID ? 'active' : ''}`} onClick={() => setWalletId(null)}>
+                <div className="chip-row wallet-pick-row">
+                  <button type="button" className={`chip ${walletId == null ? 'active' : ''}`} onClick={() => setWalletId(null)}>
                     记入本月收入
                   </button>
                   <button type="button" className={`chip ${walletId === PIG_WALLET_ID ? 'active' : ''}`} onClick={() => setWalletId(PIG_WALLET_ID)}>
                     存入小钱猪
                   </button>
+                  {userWallets.map((w) => (
+                    <button
+                      key={w.id}
+                      type="button"
+                      className={`chip chip-with-icon ${walletId === w.id ? 'active' : ''}`}
+                      onClick={() => setWalletId(w.id)}
+                    >
+                      <span className="wallet-chip-dot" style={{ background: w.color }} aria-hidden />
+                      存入{w.name}
+                    </button>
+                  ))}
                 </div>
+                {walletId != null && (
+                  <p className="hint">
+                    已选存入荷包：金额直接计入该荷包余额，不冲抵本月基础/专项预算
+                  </p>
+                )}
               </div>
               </>
             )}
