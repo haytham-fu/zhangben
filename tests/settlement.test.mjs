@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 
-const bundle = await rolldown({ input: new URL('../src/utils/wallets.ts', import.meta.url).pathname, platform: 'node' });
+const bundle = await rolldown({ input: fileURLToPath(new URL('../src/utils/wallets.ts', import.meta.url)), platform: 'node' });
 const { output } = await bundle.generate({ format: 'esm' });
 const { createPigWallet, reconcileSettledAcExpense, settleClosedMonths } = await import(
   `data:text/javascript;base64,${Buffer.from(output[0].code).toString('base64')}`
@@ -123,4 +124,24 @@ test('editing an old sundry duration corrects an already-settled month', () => {
     state([], [pig], ['2026-09']).settings, [pig], original, spread,
   );
   assert.equal(wallets[0].balance, 1090);
+});
+
+test('spending from a user wallet does not double-deduct basic or special budget', async () => {
+  const budgetBundle = await rolldown({
+    input: fileURLToPath(new URL('../src/utils/budget.ts', import.meta.url)),
+    platform: 'node',
+  });
+  const { output: budgetOut } = await budgetBundle.generate({ format: 'esm' });
+  const { dayNetBasic, monthBasicUsed, monthSpecialUsed } = await import(
+    `data:text/javascript;base64,${Buffer.from(budgetOut[0].code).toString('base64')}`
+  );
+  const s = state([
+    tx('2026-09-18', 120, 'expense', 'jar-1'),
+    { ...tx('2026-09-18', 80, 'expense', 'jar-1'), bucket: 'special' },
+    tx('2026-09-18', 35, 'expense', null),
+  ]);
+  const opts = { includeSpecial: true };
+  assert.equal(dayNetBasic(s.transactions, '2026-09-18', opts), 35);
+  assert.equal(monthBasicUsed(s.transactions, s.settings, '2026-09', opts), 35);
+  assert.equal(monthSpecialUsed(s.transactions, s.settings, '2026-09', opts), 0);
 });

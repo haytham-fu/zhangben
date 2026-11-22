@@ -8,7 +8,7 @@ import { EditTransactionSheet } from '../components/EditTransactionSheet';
 import { TransactionItem } from '../components/TransactionItem';
 import type { Store } from '../hooks/useStore';
 import type { PaymentMethod, Transaction } from '../types';
-import { filterMonth, isBudgetExpense, weekdayLabel } from '../utils/budget';
+import { filterMonth, isBudgetExpense, isBudgetTrackedExpense, weekdayLabel } from '../utils/budget';
 import { formatMoney, formatRmb } from '../utils/currency';
 import { normalizeTxDate, parseLocalDate } from '../utils/dates';
 import { PAYMENT_LABEL, PAYMENT_OPTIONS } from '../utils/payment';
@@ -80,12 +80,12 @@ export function TransactionList({ store }: Props) {
     if (payFilter !== 'all') txs = txs.filter((t) => t.paymentMethod === payFilter);
     if (partFilter === 'basic') {
       txs = txs.filter(
-        (t) => isBudgetExpense(t) && t.bucket === 'basic' && !t.isSpecial,
+        (t) => isBudgetTrackedExpense(t) && t.bucket === 'basic' && !t.isSpecial,
       );
     } else if (partFilter === 'special') {
       txs = txs.filter(
         (t) =>
-          isBudgetExpense(t) &&
+          isBudgetTrackedExpense(t) &&
           (t.bucket === 'special' || !!t.isSpecial),
       );
     } else if (partFilter.startsWith('wallet:')) {

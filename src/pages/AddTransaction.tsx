@@ -450,7 +450,7 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
                 </div>
               </div>
               <p className="hint" style={{ marginTop: -6, marginBottom: 10 }}>
-                ≈ {formatRmb(previewRmb)} · 预算桶：{bucket === 'special' ? `专项 ${settings.specialBudget}` : `基础 ${settings.basicBudget}`}
+                ≈ {formatRmb(previewRmb)} · {walletId ? '扣款来源：小荷包（不重复扣基础/专项预算）' : `预算桶：${bucket === 'special' ? `专项 ${settings.specialBudget}` : `基础 ${settings.basicBudget}`}`}
                 {rateLoading ? ' · 汇率刷新中…' : rateNote ? ` · ${rateNote}` : ''}
               </p>
               {categoryId === 'ac' && !isMonthly && (
@@ -604,6 +604,9 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
                     </button>
                   ))}
                 </div>
+                {walletId != null && (
+                  <p className="hint">已选小荷包：只扣减该荷包余额，不再重复扣减基础/专项预算</p>
+                )}
                 {wallets.length === 0 && (
                   <p className="hint">暂无小荷包，可在「小荷包」页新建</p>
                 )}

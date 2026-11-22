@@ -186,8 +186,34 @@ export function monthNetSpend(
 }
 
 /**
- * 可转余额：本月总预算剩余 − 用户小荷包已存（不含小钱猪）。
- * 转入小荷包会占用可转余额；小钱猪由月末结算单独处理。
+ * 本月从预算池净转入用户小荷包的金额（不含从小钱猪/收入/结算转入）。
+ * 转入小荷包时即已占用本月可转预算；后续从小荷包消费只扣荷包余额，不再重复扣预算。
+ */
+export function monthBudgetAllocatedToWallets(wallets: Wallet[], ym: string): number {
+  let cents = 0;
+  for (const w of wallets) {
+    if (isPigWallet(w)) continue;
+    for (const t of w.transfers ?? []) {
+      const transferYm =
+        t.ym ??
+        (t.createdAt && !Number.isNaN(Date.parse(t.createdAt))
+          ? localMonthKey(new Date(t.createdAt))
+          : '');
+      if (transferYm !== ym) continue;
+      if (t.direction === 'in') {
+        if (t.source === 'pig' || t.source === 'income' || t.source === 'settle') continue;
+        cents += Math.round(t.amount * 100);
+      } else {
+        cents -= Math.round(t.amount * 100);
+      }
+    }
+  }
+  return Math.max(0, cents) / 100;
+}
+
+/**
+ * 可转余额：本月总预算剩余 − 本月净转入用户小荷包的金额（不含小钱猪）。
+ * 转入小荷包会占用可转余额；使用小荷包消费只扣荷包余额，不再重复扣基础/专项预算。
  */
 export function transferableRemain(
   settings: Settings,
@@ -196,7 +222,7 @@ export function transferableRemain(
   ym: string,
 ): number {
   const { remain } = monthNetSpend(txs, ym, settings);
-  return roundMoney(remain - totalUserWalletBalance(wallets));
+  return roundMoney(remain - monthBudgetAllocatedToWallets(wallets, ym));
 }
 
 export function bucketRemain(

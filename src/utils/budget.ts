@@ -103,9 +103,9 @@ export function isBudgetExpense(tx: Transaction): boolean {
   return tx.type === 'expense' && tx.kind !== 'topup' && !tx.isGroceryPurchase;
 }
 
-/** 小钱猪属于往月结余，使用时不再占用本月基础或专项预算。 */
+/** 使用小荷包或小钱猪的支出只扣减对应荷包余额，不再重复占用本月基础或专项预算。 */
 export function isBudgetTrackedExpense(tx: Transaction): boolean {
-  return isBudgetExpense(tx) && tx.walletId !== PIG_WALLET_ID;
+  return isBudgetExpense(tx) && !tx.walletId;
 }
 
 export function isBudgetIncome(tx: Transaction): boolean {

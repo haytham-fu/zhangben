@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { rolldown } from 'rolldown';
 
-const bundle = await rolldown({ input: new URL('../src/utils/budget.ts', import.meta.url).pathname, platform: 'node' });
+const bundle = await rolldown({ input: fileURLToPath(new URL('../src/utils/budget.ts', import.meta.url)), platform: 'node' });
 const { output } = await bundle.generate({ format: 'esm' });
 const { monthPaceSnapshot, buildAdvice } = await import(
   `data:text/javascript;base64,${Buffer.from(output[0].code).toString('base64')}`
