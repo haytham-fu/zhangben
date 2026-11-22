@@ -3,7 +3,7 @@ import { BudgetFxBar } from '../components/BudgetFxBar';
 import { GlassCard } from '../components/GlassCard';
 import { IconAdd, IconPayment } from '../components/CuteIcons';
 import type { Store } from '../hooks/useStore';
-import type { Bucket, Currency, PaymentMethod, TxKind, TxType } from '../types';
+import type { Bucket, Currency, PaymentMethod, TxKind, TxType, WalletTransferSource } from '../types';
 import {
   CURRENCY_META,
   formatRmb,
@@ -25,7 +25,7 @@ import {
 } from '../utils/capacityEstimate';
 import { ModalPortal } from '../components/ModalPortal';
 import { OcrImport } from './OcrImport';
-import { PIG_WALLET_ID } from '../utils/wallets';
+import { isPigWallet, PIG_WALLET_ID, sourceAvail } from '../utils/wallets';
 import { surplusBasicAllowance } from '../utils/budget';
 
 interface Props {
@@ -35,11 +35,11 @@ interface Props {
   onDeepLinkConsumed?: () => void;
 }
 
-type Mode = 'hub' | 'wizard' | 'ocr' | 'income' | 'topup' | 'batch' | 'cook' | 'fixed';
+type Mode = 'hub' | 'wizard' | 'ocr' | 'income' | 'topup' | 'batch' | 'cook' | 'fixed' | 'walletTransfer';
 type WizardStep = 'category' | 'foodWhere' | 'payment' | 'details';
 
 export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsumed }: Props) {
-  const { categories, wallets, settings, todayStr, addTransaction, updateSettings } = store;
+  const { categories, wallets, transactions, settings, todayStr, currentYm, addTransaction, transferWallet, updateSettings } = store;
   const [mode, setMode] = useState<Mode>('hub');
   const [wizardStep, setWizardStep] = useState<WizardStep>('category');
   const [type, setType] = useState<TxType>('expense');
@@ -54,6 +54,8 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
   const [spreadDays, setSpreadDays] = useState('10');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('other');
   const [walletId, setWalletId] = useState<string | null>(null);
+  const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
+  const [transferSource, setTransferSource] = useState<WalletTransferSource>('total');
   const [sundryName, setSundryName] = useState('');
   const [sundryCapacityRaw, setSundryCapacityRaw] = useState('1');
   const [sundryCapacityUnit, setSundryCapacityUnit] = useState<CapUnit>('瓶');
@@ -94,6 +96,14 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
   const incomeCats = useMemo(
     () => categories.filter((c) => c.id.startsWith('income_') || c.id === 'other_basic'),
     [categories],
+  );
+
+  const userWallets = useMemo(
+    () =>
+      [...wallets]
+        .filter((w) => !isPigWallet(w))
+        .sort((a, b) => a.createdAt.localeCompare(b.createdAt)),
+    [wallets],
   );
 
   const filteredCats = useMemo(() => {
@@ -189,6 +199,47 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
     setCategoryId('octopus_topup');
     setCurrency('HKD');
     setPaymentMethod('octopus');
+  }
+
+  function startWalletTransfer() {
+    resetForm();
+    setSuccessMessage('');
+    setMode('walletTransfer');
+    setTransferSource('total');
+    setTransferTargetId(userWallets[0]?.id ?? null);
+  }
+
+  async function submitWalletTransfer() {
+    if (submittingRef.current) return;
+    const target = userWallets.find((w) => w.id === transferTargetId);
+    if (!target) {
+      alert('请先选择要转入的小荷包');
+      return;
+    }
+    const n = parseFloat(amount);
+    if (Number.isNaN(n) || n <= 0) {
+      alert('请输入有效金额');
+      return;
+    }
+    submittingRef.current = true;
+    setSubmitting(true);
+    try {
+      const resolved = rateLoading ? await resolveRate(currency, settings) : { rate: resolvedRate };
+      const amountRmb = toRmbWithRate(n, resolved.rate);
+      const res = transferWallet(target.id, 'in', amountRmb, transferSource, note.trim() || undefined);
+      if (!res.ok) {
+        alert(res.message ?? '转入失败');
+        return;
+      }
+      resetForm();
+      setMode('hub');
+      setWizardStep('category');
+      setSuccessMessage(`已转入「${target.name}」${formatRmb(amountRmb)}`);
+      onDone();
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
+    }
   }
 
   useEffect(() => {
@@ -368,6 +419,111 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
       setMode('wizard');
       setWizardStep('category');
     }} />;
+  }
+
+  if (mode === 'walletTransfer') {
+    const avail = sourceAvail(transferSource, settings, wallets, transactions, currentYm);
+    return (
+      <GlassCard title="转入我的小荷包">
+        <div className="chip-row" style={{ marginBottom: 12 }}>
+          <button
+            type="button"
+            className="chip"
+            onClick={() => {
+              setMode('wizard');
+              setWizardStep('category');
+            }}
+          >
+            ← 返回选类型
+          </button>
+        </div>
+        {userWallets.length === 0 ? (
+          <p className="hint">暂无自己创建的小荷包，请先在「小荷包」页新建后再转入。</p>
+        ) : (
+          <>
+            <div className="field">
+              <label>转入目标小荷包</label>
+              <div className="chip-row wallet-pick-row">
+                {userWallets.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    className={`chip chip-with-icon ${transferTargetId === w.id ? 'active' : ''}`}
+                    onClick={() => setTransferTargetId(w.id)}
+                  >
+                    <span className="wallet-chip-dot" style={{ background: w.color }} aria-hidden />
+                    {w.name}（{formatRmb(w.balance)}）
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="field">
+              <label>资金来源</label>
+              <div className="chip-row">
+                {(
+                  [
+                    ['total', '本月总预算剩余'],
+                    ['basic', '基础剩余'],
+                    ['special', '专项剩余'],
+                    ['pig', '从小钱猪转入'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    className={`chip ${transferSource === key ? 'active' : ''}`}
+                    onClick={() => setTransferSource(key)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <p className="hint" style={{ marginTop: 6 }}>
+                当前可转约 {formatRmb(avail)}；转入后消费该荷包不再重复扣基础/专项预算。
+              </p>
+            </div>
+            <div className="row-2">
+              <div className="field">
+                <label>金额</label>
+                <input
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  value={amount}
+                  onChange={(e) => setAmount(e.target.value)}
+                  autoFocus
+                />
+              </div>
+              <div className="field">
+                <label>币种</label>
+                <select value={currency} onChange={(e) => setCurrency(e.target.value as Currency)}>
+                  {orderedCurrenciesForPicker(settings.preferredCurrencies).map((c) => (
+                    <option key={c} value={c}>
+                      {CURRENCY_META[c].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+            <p className="hint" style={{ marginTop: -6, marginBottom: 10 }}>
+              ≈ {formatRmb(previewRmb)}
+              {rateLoading ? ' · 汇率刷新中…' : rateNote ? ` · ${rateNote}` : ''}
+            </p>
+            <div className="field">
+              <label>备注（可选）</label>
+              <input value={note} onChange={(e) => setNote(e.target.value)} placeholder="例如 存旅游基金" />
+            </div>
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              onClick={submitWalletTransfer}
+              disabled={submitting}
+            >
+              {submitting ? '正在转入…' : '确认转入'}
+            </button>
+          </>
+        )}
+      </GlassCard>
+    );
   }
 
   if (mode === 'hub') {
@@ -683,6 +839,11 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
                     </button>
                   ))}
               </div>
+              <p className="sheet-section-label section-gap">小荷包</p>
+              <button type="button" className="btn btn-secondary btn-block" onClick={startWalletTransfer}>
+                👛 转入我的小荷包
+              </button>
+              <p className="hint">从本月预算剩余或小钱猪划拨到自己创建的小荷包；之后花荷包里的钱只扣荷包余额。</p>
               <p className="sheet-section-label section-gap">八达通</p>
               <button type="button" className="btn btn-secondary btn-block" onClick={startOctopusTopup}>
                 💳 八达通充值（不计支出）

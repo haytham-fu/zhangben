@@ -419,6 +419,7 @@ export function useStore() {
       direction: 'in' | 'out',
       amount: number,
       source: WalletTransferSource = 'total',
+      customNote?: string,
     ): { ok: boolean; message?: string } => {
       const amt = roundMoney(Math.abs(amount));
       if (!(amt > 0)) return { ok: false, message: '请输入有效金额' };
@@ -455,7 +456,7 @@ export function useStore() {
             return s;
           }
         }
-        const note =
+        const defaultNote =
           direction === 'in'
             ? source === 'pig'
               ? `从小钱猪转入「${w.name}」`
@@ -465,6 +466,7 @@ export function useStore() {
                 ? '从专项剩余转入'
                 : '从本月总预算剩余转入'
             : '转出至本月预算池';
+        const note = customNote?.trim() || defaultNote;
         const next = [...wallets];
         next[idx] = applyTransferToWallet(w, direction, amt, source, note, ym);
         if (direction === 'in' && source === 'pig') {
