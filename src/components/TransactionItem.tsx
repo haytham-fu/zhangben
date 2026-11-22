@@ -23,7 +23,7 @@ export function TransactionItem({ tx, category, wallet, onClick }: Props) {
         <div className="tx-icon">{category?.icon ?? '📝'}</div>
         <div className="tx-body">
           <div className="title">
-            {title}
+            <span className="tx-title-text">{title}</span>
             {tx.isSpecial && <span className="badge badge-special">请客</span>}
             {tx.isMonthly && <span className="badge badge-monthly">月度</span>}
             {tx.dailyFixedRuleId && <span className="badge badge-monthly">定时自动</span>}

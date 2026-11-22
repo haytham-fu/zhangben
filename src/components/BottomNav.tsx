@@ -113,14 +113,14 @@ export function BottomNav({ active, onChange }: Props) {
       prevIdx < 0 || nextIdx < 0 ? 0 : nextIdx > prevIdx ? 1 : nextIdx < prevIdx ? -1 : 0;
     const dist = Math.min(3, Math.abs(nextIdx - prevIdx));
     setTravelDir(dir);
-    setStretch(1 + 0.12 + dist * 0.06);
+    setStretch(1 + 0.06 + dist * 0.03);
     setBump(false);
     const raf = window.requestAnimationFrame(() => setBump(true));
     const settle = window.setTimeout(() => {
       setStretch(1);
       setTravelDir(0);
-    }, 300);
-    const clearBump = window.setTimeout(() => setBump(false), 640);
+    }, 180);
+    const clearBump = window.setTimeout(() => setBump(false), 260);
     return () => {
       window.cancelAnimationFrame(raf);
       window.clearTimeout(settle);
@@ -166,7 +166,7 @@ export function BottomNav({ active, onChange }: Props) {
           <span className="nav-icon">
             <NavCuteIcon id={t.icon} size={24} />
           </span>
-          {t.label}
+          <span className="nav-label">{t.label}</span>
         </button>
       ))}
     </nav>

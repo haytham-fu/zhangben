@@ -172,7 +172,7 @@ export function WalletsPage({ store }: Props) {
         <p className="hint" style={{ marginBottom: 8 }}>
           创建时只需名称和颜色；从「本月总预算剩余」转入金额。记账时可关联小荷包扣减余额。
         </p>
-        <div className="wallet-bucket-meta">
+        <div className="stat-grid">
           <div className="stat-pill">
             <div className="k">本月总预算剩余</div>
             <div className={`v ${totalRemain < 0 ? 'neg' : ''}`}>{formatRmb(totalRemain)}</div>
@@ -214,21 +214,23 @@ export function WalletsPage({ store }: Props) {
               </span>
             </div>
           )}
-          <div className="wallet-card-actions" style={{ marginTop: 10, justifyContent: 'stretch' }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedWalletId(pig.id)}>
-              查看小钱猪收支明细
-            </button>
+          <div className="pig-actions">
+            <div className="pig-action-row">
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedWalletId(pig.id)}>
+                收支明细
+              </button>
+              <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(pig)}>
+                编辑颜色/目标
+              </button>
+            </div>
             {settled ? (
-              <span className="hint">本月（{currentYm}）已结算</span>
+              <p className="hint" style={{ margin: 0 }}>本月（{currentYm}）已结算</p>
             ) : (
-              <span className="hint">
+              <p className="hint" style={{ margin: 0 }}>
                 本月预计{settlePreview >= 0 ? '盈余' : '超支'} {formatRmb(Math.abs(settlePreview))}
                 {' · '}下月首次打开时自动结算
-              </span>
+              </p>
             )}
-            <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(pig)}>
-              编辑颜色/目标
-            </button>
           </div>
           {pig.target != null && pig.target > 0 && (
             <div style={{ marginTop: 10 }}>
@@ -326,38 +328,38 @@ export function WalletsPage({ store }: Props) {
                       <strong>{w.name}</strong>
                       <span className="hint">已存 {formatRmb(saved)}</span>
                     </div>
-                    <div className="wallet-card-actions">
-                      <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedWalletId(w.id)}>
-                        收支明细
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary btn-sm"
-                        onClick={() => openTransfer(w, 'in')}
-                      >
-                        转入
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary btn-sm"
-                        onClick={() => openTransfer(w, 'out')}
-                        disabled={w.balance <= 0}
-                      >
-                        转出
-                      </button>
-                      <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(w)}>
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-ghost btn-sm"
-                        onClick={() => {
-                          if (confirm(`删除「${w.name}」？相关流水会取消关联。`)) removeWallet(w.id);
-                        }}
-                      >
-                        删除
-                      </button>
-                    </div>
+                  </div>
+                  <div className="wallet-card-actions wallet-card-actions--5">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      onClick={() => openTransfer(w, 'in')}
+                    >
+                      转入
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => openTransfer(w, 'out')}
+                      disabled={w.balance <= 0}
+                    >
+                      转出
+                    </button>
+                    <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSelectedWalletId(w.id)}>
+                      收支明细
+                    </button>
+                    <button type="button" className="btn btn-ghost btn-sm" onClick={() => openEdit(w)}>
+                      编辑
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => {
+                        if (confirm(`删除「${w.name}」？相关流水会取消关联。`)) removeWallet(w.id);
+                      }}
+                    >
+                      删除
+                    </button>
                   </div>
                   {w.target != null && w.target > 0 ? (
                     <ProgressBar

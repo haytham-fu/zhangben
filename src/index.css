@@ -3052,3 +3052,506 @@ html[data-palette="lilac"] {
   cursor: pointer;
   user-select: none;
 }
+
+/* ==========================================================================
+   Emil Kowalski Design Engineering + Mobile-Native + Break-UI Polish Layer
+   ========================================================================== */
+:root {
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+  --ease-drawer: cubic-bezier(0.32, 0.72, 0, 1);
+  --dur-fast: 150ms;
+  --dur-med: 210ms;
+  --dur-slow: 260ms;
+  --dur-page: 160ms;
+  --press-scale: 0.97;
+  --press-scale-sm: 0.95;
+}
+
+/* Crisp tab switches (high-frequency action); never scale static cards on tap */
+.page-view {
+  animation: page-enter 160ms var(--ease-out) both;
+}
+
+@keyframes page-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.page-view .glass {
+  animation: none;
+}
+
+.glass:active {
+  transform: none;
+  box-shadow: var(--glass-shadow), var(--glass-highlight);
+}
+
+.glass-head {
+  align-items: center;
+  gap: 10px;
+}
+
+.glass-head .glass-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.glass-head > .btn,
+.glass-head > .cal-nav {
+  flex-shrink: 0;
+}
+
+/* Modal timing — snappy & purposeful (under 300ms, centered scale from 0.95) */
+@keyframes modal-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.95);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.modal-backdrop {
+  animation: modal-backdrop-in 180ms var(--ease-out) both;
+}
+
+.modal-sheet {
+  animation: modal-card-in 240ms var(--ease-drawer) both;
+}
+
+/* Unified tactile button system + overflow/wrapping discipline */
+.btn {
+  max-width: 100%;
+  line-height: 1.25;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    transform 140ms var(--ease-out),
+    box-shadow 180ms var(--ease-out),
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+
+.btn-block {
+  white-space: normal;
+  overflow-wrap: break-word;
+  word-break: keep-all;
+  padding: 11px 18px;
+}
+
+.btn-sm {
+  min-height: 36px;
+  padding: 6px 12px;
+  font-size: 0.82rem;
+}
+
+.btn:active:not(:disabled),
+.chip:active:not(:disabled),
+.tx-filter-btn:active,
+.food-where-btn:active,
+.pantry-pick-btn:active,
+.pay-sheet-btn:active,
+.cat-btn:active,
+.cal-cell:active:not(.cal-pad),
+.palette-swatch:active,
+.fixed-rule-card:active,
+.toggle:active {
+  transform: scale(0.97);
+}
+
+.btn-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    box-shadow 180ms var(--ease-out);
+}
+
+.btn-icon:active:not(:disabled) {
+  transform: scale(0.95);
+}
+
+.btn-primary {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    0 6px 16px rgba(37, 99, 235, 0.28);
+}
+
+.btn-danger {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.24),
+    0 5px 14px rgba(196, 92, 78, 0.28);
+}
+
+.btn:focus-visible,
+.btn-icon:focus-visible,
+.chip:focus-visible,
+.nav-item:focus-visible,
+.cat-btn:focus-visible,
+.pay-sheet-btn:focus-visible,
+.food-where-btn:focus-visible,
+.pantry-pick-btn:focus-visible,
+.tx-item:focus-visible,
+.tx-filter-btn:focus-visible,
+.cal-cell:focus-visible,
+.toggle:focus-visible,
+.palette-swatch:focus-visible,
+.fixed-rule-card:focus-visible,
+.wallet-color-swatch:focus-visible {
+  outline: 2px solid var(--blue-500);
+  outline-offset: 2px;
+}
+
+/* Chips — prevent overflow on narrow screens */
+.chip {
+  max-width: 100%;
+  min-height: 36px;
+  padding: 6px 13px;
+  line-height: 1.25;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    color 150ms ease,
+    box-shadow 180ms var(--ease-out);
+}
+
+.chip-sm {
+  min-height: 32px;
+  padding: 5px 11px;
+  font-size: 0.78rem;
+}
+
+/* Mobile-native inputs — >= 16px prevents iOS Safari zoom-on-focus */
+.field input,
+.field select,
+.field textarea {
+  font-size: max(16px, 1rem);
+}
+
+/* Category grid — 4 columns so 4-5 char labels never overflow or clip */
+.cat-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cat-btn {
+  min-width: 0;
+  min-height: 74px;
+  padding: 10px 6px;
+  font-size: 0.74rem;
+  line-height: 1.25;
+  text-align: center;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+@media (max-width: 359px) {
+  .cat-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Payment picker sheet — strict column bounds & clean text */
+.pay-sheet-grid {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pay-sheet-btn {
+  min-width: 0;
+  padding: 13px 6px;
+  line-height: 1.25;
+  text-align: center;
+}
+
+.pay-sheet-btn > span {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Bottom 7-tab dock — GPU-only transform/opacity, snappy <= 240ms, crisp single-line labels */
+.dock-liquid-blob {
+  transition:
+    transform 240ms var(--ease-out),
+    opacity 160ms ease;
+  will-change: transform;
+}
+
+.dock-liquid-blob--bump {
+  animation: none;
+}
+
+.dock-liquid-blob--morph {
+  filter: none;
+}
+
+.liquid-dock .nav-item {
+  min-width: 0;
+  transition:
+    transform 140ms var(--ease-out),
+    color 160ms ease;
+}
+
+.liquid-dock .nav-item .nav-icon {
+  transition: transform 200ms var(--ease-out);
+}
+
+.liquid-dock .nav-item--pop .nav-icon {
+  animation: none;
+}
+
+.liquid-dock .nav-item.active .nav-icon {
+  transform: scale(1.06);
+}
+
+.liquid-dock .nav-item:active {
+  transform: scale(0.95);
+}
+
+.bottom-nav-7 .nav-item {
+  min-width: 0;
+  padding: 5px 1px;
+  min-height: 52px;
+  font-size: clamp(0.56rem, 2.3vw, 0.64rem);
+  letter-spacing: -0.02em;
+}
+
+.nav-label {
+  display: block;
+  max-width: 100%;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Calendar cells — prevent numeric text overflow on narrow viewports */
+.cal-grid {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+
+.cal-cell {
+  min-width: 0;
+  overflow: hidden;
+  padding: 4px 2px;
+}
+
+.cal-spend,
+.cal-special,
+.cal-remain,
+.cal-plan-hint {
+  max-width: 100%;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Wallets & Piggybank — clean non-crushed button rows and fluid 3-col stat pills */
+.wallet-card-head {
+  align-items: center;
+  margin-bottom: 10px;
+}
+
+.wallet-dot {
+  margin-top: 0;
+}
+
+.wallet-card-title strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.wallet-card-actions.wallet-card-actions--5 {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.wallet-card-actions.wallet-card-actions--5 .btn {
+  flex: 1 1 calc(33.33% - 6px);
+  min-width: 68px;
+  padding: 6px 8px;
+  min-height: 36px;
+  font-size: 0.8rem;
+}
+
+.pig-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.pig-action-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.pig-action-row .btn {
+  width: 100%;
+  padding: 6px 10px;
+}
+
+.wallet-bucket-meta {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.wallet-bucket-meta .stat-pill {
+  min-width: 0;
+  padding: 10px 8px;
+}
+
+.wallet-bucket-meta .stat-pill .v {
+  font-size: clamp(0.86rem, 3.6vw, 1.05rem);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stat-grid > .stat-pill {
+  min-width: 0;
+}
+
+.stat-pill .v {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Progress meta & transaction list — prevent badge clipping and amount wrapping */
+.progress-meta {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
+.progress-meta .label {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.progress-meta .nums {
+  white-space: nowrap;
+  margin-left: auto;
+}
+
+.tx-body .title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  white-space: normal;
+  overflow: visible;
+}
+
+.tx-title-text {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.badge {
+  margin-left: 0;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tx-amount {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+/* Cook sticky bar, pantry list, and fixed expense cards */
+.cook-sticky-inner .btn,
+.pantry-inventory-item > .btn,
+.grocery-draft-head > .btn {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.pantry-inventory-meta strong,
+.pantry-pick-main strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fixed-rule-card {
+  transition:
+    transform 140ms var(--ease-out),
+    background-color 150ms ease,
+    border-color 150ms ease;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+/* Hover polish strictly gated to fine pointer devices */
+@media (hover: hover) and (pointer: fine) {
+  .food-where-btn:hover,
+  .pantry-pick-btn:hover:not(.active),
+  .pay-sheet-btn:hover:not(.active),
+  .fixed-rule-card:hover {
+    background: rgba(255, 255, 255, 0.72);
+    border-color: var(--blue-300);
+  }
+  .btn-danger:hover:not(:disabled) {
+    transform: translateY(-1px);
+    filter: brightness(1.04);
+  }
+  .btn-danger:active:not(:disabled) {
+    transform: scale(0.97) translateY(0);
+    filter: none;
+  }
+}
+
+/* Reduced motion — keep gentle opacity feedback, remove transform motion */
+@media (prefers-reduced-motion: reduce) {
+  .page-view,
+  .modal-backdrop,
+  .modal-sheet {
+    animation: fade-in 160ms ease both !important;
+  }
+  .btn:active:not(:disabled),
+  .btn-icon:active:not(:disabled),
+  .chip:active:not(:disabled),
+  .tx-filter-btn:active,
+  .food-where-btn:active,
+  .pantry-pick-btn:active,
+  .pay-sheet-btn:active,
+  .cat-btn:active,
+  .cal-cell:active:not(.cal-pad),
+  .palette-swatch:active,
+  .fixed-rule-card:active,
+  .toggle:active {
+    transform: none !important;
+  }
+}
+

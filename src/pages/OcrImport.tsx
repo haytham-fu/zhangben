@@ -200,7 +200,7 @@ export function OcrImport({ store, onDone, onManual }: Props) {
             <div className="progress-track" style={{ marginTop: 12 }}>
               <div
                 className="progress-fill status-safe"
-                style={{ width: `${Math.max(8, progress.pct)}%` }}
+                style={{ transform: `scaleX(${Math.max(0.08, progress.pct / 100)})` }}
               />
             </div>
             <p className="hint">首次使用会下载中文识别包，请保持网络畅通</p>
