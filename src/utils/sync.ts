@@ -9,6 +9,7 @@ import {
 import { importJson } from './storage';
 import { ensurePigWallet } from './wallets';
 import { materializeDailyFixed, mergeDailyFixedExpenses } from './dailyFixed';
+import { mergeVacationPeriods } from './vacation';
 import { localDateStr } from './dates';
 import type { PairedDevice } from '../types';
 
@@ -191,6 +192,9 @@ export function mergeSyncIntoLocal(local: AppState, remote: AppState): SyncMerge
     ...remoteS,
     dailyFixedExpenses: mergeDailyFixedExpenses(
       localS.dailyFixedExpenses ?? [], remoteS.dailyFixedExpenses ?? [],
+    ),
+    vacationPeriods: mergeVacationPeriods(
+      localS.vacationPeriods ?? [], remoteS.vacationPeriods ?? [],
     ),
     deviceId: localS.deviceId,
     deviceName: localS.deviceName,

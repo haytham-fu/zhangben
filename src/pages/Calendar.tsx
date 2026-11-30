@@ -35,6 +35,12 @@ import {
 } from '../utils/budget';
 import { formatRmb } from '../utils/currency';
 import { normalizeTxDate, parseLocalDate } from '../utils/dates';
+import {
+  formatActiveDays,
+  getDayBudgetStatus,
+  getMonthVacationSummary,
+  type DayBudgetStatus,
+} from '../utils/vacation';
 
 interface Props {
   store: Store;
@@ -60,12 +66,13 @@ export function CalendarPage({ store }: Props) {
   const opts = { includeSpecial: settings.includeSpecialInAdvice };
   // Anchor "today" from local YYYY-MM-DD to avoid parseISO UTC off-by-one
   const today = parseLocalDate(todayStr);
+  const vac = useMemo(() => getMonthVacationSummary(currentYm, settings), [currentYm, settings]);
   const pace = useMemo(() => monthPaceSnapshot(transactions, settings, currentYm, today, opts),
     [transactions, settings, currentYm, todayStr, opts.includeSpecial]);
   const hasBudget = settings.basicBudget > 0;
   const difference = planOn
     ? pace.basicPlanned - pace.basicUsed
-    : settings.basicBudget - pace.basicUsed;
+    : vac.basicBudget - pace.basicUsed;
   const specialMonthUsed = monthSpecialUsed(transactions, settings, currentYm, { includeSpecial: true });
   const monthlyPlannedBasic = plannedBasicForMonth(currentYm, settings);
   const extraBasicAllowance = surplusBasicAllowance(settings, currentYm);
@@ -87,16 +94,17 @@ export function CalendarPage({ store }: Props) {
   const dayStats = useMemo(() => {
     const map = new Map<
       string,
-      { used: number; plan: number; remain: number; status: BudgetStatus; txCount: number }
+      { used: number; plan: number; remain: number; status: BudgetStatus; txCount: number; vacStatus: DayBudgetStatus }
     >();
     for (const d of days) {
       const dateStr = format(d, 'yyyy-MM-dd');
+      const vacStatus = getDayBudgetStatus(dateStr, settings.vacationPeriods);
       const used = dayNetBasic(transactions, dateStr, opts, settings);
       const plan = getDailyPlanAmount(dateStr, settings);
       const remain = Math.round((plan - used) * 100) / 100;
-      const status = planOn ? dailyStatus(Math.max(0, used), plan) : 'safe';
+      const status = planOn && vacStatus !== 'away' ? dailyStatus(Math.max(0, used), plan) : 'safe';
       const txCount = dayTxCount(transactions, dateStr);
-      map.set(dateStr, { used, plan, remain, status, txCount });
+      map.set(dateStr, { used, plan, remain, status, txCount, vacStatus });
     }
     return map;
     // monthStats.txCount forces recompute when any tx is added/removed
@@ -111,7 +119,7 @@ export function CalendarPage({ store }: Props) {
   const selectedAcAllocations = selected
     ? transactions
         .filter(isSpreadAc)
-        .map((tx) => ({ tx, amount: expenseOnDate(tx, selected) }))
+        .map((tx) => ({ tx, amount: expenseOnDate(tx, selected, settings) }))
         .filter(({ amount }) => amount > 0)
     : [];
   const isSelectedSat = selected ? getDay(parseLocalDate(selected)) === 6 : false;
@@ -124,13 +132,16 @@ export function CalendarPage({ store }: Props) {
       <GlassCard title="基础生活 · 每日计划" className="cal-pace-card">
         {hasBudget ? (
           <>
-            <p className="hint cal-pace-caption">{planOn ? `本月第 ${pace.elapsedDays}/${pace.totalDays} 天 · 按基础日计划核对` : '每日计划对照已关闭 · 显示基础生活月预算'}</p>
+            <p className="hint cal-pace-caption">
+              {planOn ? `本月第 ${pace.elapsedDays}/${pace.totalDays} 天 · 按基础日计划核对` : '每日计划对照已关闭 · 显示基础生活月预算'}
+              {vac.hasVacation ? ` · 在校 ${formatActiveDays(vac.activeDays)}/${vac.totalDays} 天（已折算）` : ''}
+            </p>
             <div className={`cal-pace-value ${difference < 0 ? 'is-over' : 'is-surplus'}`}>
               <span>{difference < 0 ? (planOn ? '超出计划' : '月预算超支') : (planOn ? '计划结余' : '月预算剩余')}</span>
               <strong>{formatRmb(Math.abs(difference))}</strong>
             </div>
             <p className="hint cal-pace-detail">
-              基础生活已用 {formatRmb(pace.basicUsed)} / 月预算 {formatRmb(settings.basicBudget)}
+              基础生活已用 {formatRmb(pace.basicUsed)} / {vac.hasVacation ? '折算月预算' : '月预算'} {formatRmb(vac.basicBudget)}
             </p>
             {planOn && <p className="hint cal-pace-note">截至今天基础日计划累计 {formatRmb(pace.basicPlanned)}；专项支出不计入每日计划。</p>}
           </>
@@ -139,19 +150,21 @@ export function CalendarPage({ store }: Props) {
       <GlassCard title="专项支出 · 本月额度" className="cal-pace-card">
         {settings.specialBudget > 0 ? (
           <>
-            <p className="hint cal-pace-caption">整月额度独立统计，不分摊到每日预算</p>
+            <p className="hint cal-pace-caption">
+              整月额度独立统计，不分摊到每日预算{vac.hasVacation ? '（已按在校天数折算）' : ''}
+            </p>
             <ProgressBar
-              label="1500 专项"
+              label={`${vac.specialBudget} 专项${vac.hasVacation ? '（折算）' : ''}`}
               used={specialMonthUsed}
-              budget={settings.specialBudget}
-              status={budgetStatus(specialMonthUsed, settings.specialBudget)}
+              budget={vac.specialBudget}
+              status={budgetStatus(specialMonthUsed, vac.specialBudget)}
             />
           </>
         ) : <p className="hint">在预算设置中填写专项月额度后，这里会单独显示使用进度。</p>}
       </GlassCard>
       <GlassCard title="多余基础支出 · 本月额度" className="cal-pace-card">
         <p className="hint cal-pace-caption">
-          {formatRmb(settings.basicBudget)} 基础预算 − 本月计划 {formatRmb(monthlyPlannedBasic)}
+          {formatRmb(vac.basicBudget)} 基础预算 − 本月计划 {formatRmb(monthlyPlannedBasic)}
         </p>
         <ProgressBar
           label="特例请客优先使用"
@@ -159,7 +172,7 @@ export function CalendarPage({ store }: Props) {
           budget={extraBasicAllowance}
           status={budgetStatus(extraBasicUsed, extraBasicAllowance)}
           extra={
-            settings.basicBudget - monthlyPlannedBasic < 0
+            vac.basicBudget - monthlyPlannedBasic < 0
               ? '月计划超过基础预算，特例支出将直接扣基础预算'
               : '用完后，超出部分扣减普通基础支出结余'
           }
@@ -222,7 +235,11 @@ export function CalendarPage({ store }: Props) {
                 role="gridcell"
                 className={[
                   'cal-cell',
-                  planOn ? statusClass(stat.status) : 'cal-status-neutral',
+                  stat.vacStatus === 'away'
+                    ? 'cal-status-away'
+                    : planOn
+                      ? statusClass(stat.status)
+                      : 'cal-status-neutral',
                   isToday ? 'is-today' : '',
                   isFuture ? 'is-future' : '',
                   isSel ? 'is-selected' : '',
@@ -232,14 +249,21 @@ export function CalendarPage({ store }: Props) {
                   .join(' ')}
                 onClick={() => setSelectedDate(dateStr)}
                 aria-label={
-                  planOn
-                    ? `${dateStr} 基础净支出${stat.used} 基础计划剩余${stat.remain}`
-                    : `${dateStr} 基础净支出${stat.used}`
+                  stat.vacStatus === 'away'
+                    ? `${dateStr} 放假离港暂停记账`
+                    : planOn
+                      ? `${dateStr} 基础净支出${stat.used} 基础计划剩余${stat.remain}`
+                      : `${dateStr} 基础净支出${stat.used}`
                 }
                 aria-selected={isSel}
               >
-                <span className="cal-daynum">{format(d, 'd')}</span>
-                {showNums ? (
+                <span className="cal-daynum">
+                  {format(d, 'd')}
+                  {stat.vacStatus === 'half' && <em className="cal-day-tag">半</em>}
+                </span>
+                {stat.vacStatus === 'away' ? (
+                  <span className="cal-plan-hint">休</span>
+                ) : showNums ? (
                   <>
                     <span className="cal-spend">基{compactYuan(stat.used)}</span>
                     {planOn && (
@@ -266,13 +290,24 @@ export function CalendarPage({ store }: Props) {
             <span className="cal-leg cal-status-near">临近</span>
             <span className="cal-leg cal-status-over">超支</span>
             <span className="cal-leg cal-status-severe">严重</span>
+            <span className="cal-leg cal-status-away">放假</span>
           </div>
         )}
       </GlassCard>
 
       {selected && selectedStats && (
         <GlassCard title={`${weekdayLabel(selected)} · ${format(parseLocalDate(selected), 'M月d日')}`}>
-          {planOn ? (
+          {selectedStats.vacStatus === 'away' && (
+            <p className="vacation-banner is-away" role="status">
+              🏖️ 放假离港日 · 暂停记账，当日消费不计入月预算与日计划
+            </p>
+          )}
+          {selectedStats.vacStatus === 'half' && (
+            <p className="vacation-banner is-half" role="status">
+              ✈️ 离港/返港日 · 当日基础计划已减半（÷2）
+            </p>
+          )}
+          {planOn && selectedStats.vacStatus !== 'away' ? (
             <ProgressBar
               label="当日基础 vs 计划"
               used={Math.max(0, selectedStats.used)}
@@ -285,12 +320,12 @@ export function CalendarPage({ store }: Props) {
               }
             />
           ) : null}
-          <div className={`stat-grid ${planOn ? 'section-gap' : ''}`}>
+          <div className={`stat-grid ${planOn && selectedStats.vacStatus !== 'away' ? 'section-gap' : ''}`}>
             <div className="stat-pill">
               <div className="k">当日基础净支出</div>
               <div className="v">{formatRmb(selectedStats.used)}</div>
             </div>
-            {planOn ? (
+            {planOn && selectedStats.vacStatus !== 'away' ? (
               <div className="stat-pill">
                 <div className="k">{selectedStats.remain >= 0 ? '剩余额度' : '超支金额'}</div>
                 <div
@@ -311,7 +346,7 @@ export function CalendarPage({ store }: Props) {
           </div>
           <p className="hint section-gap">此处每日金额仅反映基础生活支出；专项金额计入上方的月度额度。</p>
 
-          {planOn && isSelectedSat && (
+          {planOn && isSelectedSat && selectedStats.vacStatus !== 'away' && (
             <div className="section-gap">
               <p className="hint" style={{ marginBottom: 8 }}>
                 周六模式（影响当日计划）

@@ -11,8 +11,9 @@ import type {
 } from '../types';
 import { expenseInMonth, filterMonth, isBudgetExpense, monthBasicUsed, monthSpecialUsed } from './budget';
 import { roundMoney } from './grocery';
-import { localMonthKey, normalizeTxDate } from './dates';
+import { localDateStr, localMonthKey, normalizeTxDate } from './dates';
 import { PIG_WALLET_ID } from './walletConstants';
+import { getMonthVacationSummary, isEarlyVacationSettleReady } from './vacation';
 
 export { PIG_WALLET_ID } from './walletConstants';
 
@@ -180,7 +181,7 @@ export function monthNetSpend(
   });
   const specialUsed = monthSpecialUsed(txs, settings, ym, { includeSpecial: true });
   const totalUsed = roundMoney(basicUsed + specialUsed);
-  const totalBudget = roundMoney(settings.basicBudget + settings.specialBudget);
+  const totalBudget = getMonthVacationSummary(ym, settings).totalBudget;
   const remain = roundMoney(totalBudget - totalUsed);
   return { basicUsed, specialUsed, totalUsed, totalBudget, remain };
 }
@@ -231,14 +232,15 @@ export function bucketRemain(
   ym: string,
   bucket: Bucket,
 ): number {
+  const vac = getMonthVacationSummary(ym, settings);
   if (bucket === 'basic') {
     const used = monthBasicUsed(txs, settings, ym, {
       includeSpecial: settings.includeSpecialInAdvice,
     });
-    return roundMoney(settings.basicBudget - used);
+    return roundMoney(vac.basicBudget - used);
   }
   const used = monthSpecialUsed(txs, settings, ym, { includeSpecial: true });
-  return roundMoney(settings.specialBudget - used);
+  return roundMoney(vac.specialBudget - used);
 }
 
 export function sourceAvail(
@@ -481,8 +483,12 @@ function userWalletsAtMonthEnd(wallets: Wallet[], txs: Transaction[], ym: string
   });
 }
 
-/** Close recorded months once the calendar has moved on. Safe to run on every open. */
-export function settleClosedMonths(state: AppState, currentYm: string): AppState {
+/** Close recorded months once the calendar has moved on (or when vacation starts for currentYm). Safe to run on every open. */
+export function settleClosedMonths(
+  state: AppState,
+  currentYm: string,
+  todayStr: string = localDateStr(),
+): AppState {
   if (state.settings.basicBudget + state.settings.specialBudget <= 0) return state;
   const activeMonths = state.settings.activeBudgetMonths ?? [];
   const tracked = activeMonths.includes(currentYm)
@@ -504,6 +510,10 @@ export function settleClosedMonths(state: AppState, currentYm: string): AppState
   }
   const opening = tracked.settings.monthOpening?.ym;
   if (opening && opening < currentYm) months.add(opening);
+  const earlySettleCurrent = isEarlyVacationSettleReady(currentYm, todayStr, tracked.settings);
+  if (earlySettleCurrent) {
+    months.add(currentYm);
+  }
   if (months.size === 0) return tracked;
 
   let wallets = ensurePigWallet(tracked.wallets);
@@ -523,13 +533,14 @@ export function settleClosedMonths(state: AppState, currentYm: string): AppState
     const historicWallets = userWalletsAtMonthEnd(wallets, tracked.transactions, ym);
     const delta = settlementDelta(tracked.settings, historicWallets, tracked.transactions, ym);
     if (delta !== 0) {
+      const isEarly = ym === currentYm && earlySettleCurrent;
       const next = [...wallets];
       next[pigIdx] = applyTransferToWallet(
         pig,
         delta > 0 ? 'in' : 'out',
         Math.abs(delta),
         'settle',
-        `${ym} 月末${delta > 0 ? '盈余转入' : '超支扣除'}`,
+        `${ym} ${isEarly ? '假期前' : '月末'}${delta > 0 ? '盈余转入' : '超支扣除'}`,
         ym,
       );
       wallets = next;

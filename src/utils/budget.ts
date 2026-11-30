@@ -10,6 +10,7 @@ import {
 } from 'date-fns';
 import type { SatMode, Settings, Transaction } from '../types';
 import { normalizeTxDate, parseLocalDate } from './dates';
+import { formatActiveDays, getDayBudgetWeight, getMonthVacationSummary, isVacationAwayDay } from './vacation';
 
 export function monthKey(date: Date | string): string {
   const d = typeof date === 'string' ? parseLocalDate(date) : date;
@@ -20,7 +21,7 @@ export function getSatMode(dateStr: string, settings: Settings): SatMode {
   return settings.satModeOverrides[dateStr] ?? settings.defaultSatMode;
 }
 
-export function getDailyPlanAmount(dateStr: string, settings: Settings): number {
+function rawDailyPlanAmount(dateStr: string, settings: Settings): number {
   const d = parseLocalDate(dateStr);
   const dow = getDay(d); // 0=Sun ... 6=Sat
   const p = settings.dailyPlan;
@@ -44,15 +45,37 @@ export function getDailyPlanAmount(dateStr: string, settings: Settings): number 
   }
 }
 
+export function getDailyPlanAmount(dateStr: string, settings: Settings): number {
+  const weight = getDayBudgetWeight(dateStr, settings.vacationPeriods);
+  if (weight === 0) return 0;
+  const base = rawDailyPlanAmount(dateStr, settings);
+  return weight === 1 ? base : Math.round(base * weight * 100) / 100;
+}
+
 export function plannedBasicForMonth(ym: string, settings: Settings): number {
   const plan = settings.dailyPlan;
+  const start = startOfMonth(parseLocalDate(`${ym}-01`));
+  const days = eachDayOfInterval({ start, end: endOfMonth(start) });
+  const vac = getMonthVacationSummary(ym, settings);
+  if (vac.hasVacation) {
+    let cents = 0;
+    for (const date of days) {
+      const dayStr = format(date, 'yyyy-MM-dd');
+      const weight = getDayBudgetWeight(dayStr, settings.vacationPeriods);
+      if (weight === 0) continue;
+      if (getDay(date) === 6) {
+        cents += Math.round(((plan.satPlay + plan.satStay) / 2) * weight * 100);
+      } else {
+        cents += Math.round(getDailyPlanAmount(dayStr, settings) * 100);
+      }
+    }
+    return cents / 100;
+  }
   let cents = 4 * (
     Math.round(plan.mon * 100) + Math.round(plan.tue * 100) + Math.round(plan.wed * 100) +
     Math.round(plan.thu * 100) + Math.round(plan.fri * 100) + Math.round(plan.sun * 100)
   ) + 2 * Math.round(plan.satPlay * 100) + 2 * Math.round(plan.satStay * 100);
-  const start = startOfMonth(parseLocalDate(`${ym}-01`));
-  const dayCount = eachDayOfInterval({ start, end: endOfMonth(start) }).length;
-  for (let offset = 28; offset < dayCount; offset += 1) {
+  for (let offset = 28; offset < days.length; offset += 1) {
     const date = addDays(start, offset);
     if (getDay(date) === 6) {
       cents += Math.round(((plan.satPlay + plan.satStay) / 2) * 100);
@@ -64,7 +87,8 @@ export function plannedBasicForMonth(ym: string, settings: Settings): number {
 }
 
 export function surplusBasicAllowance(settings: Settings, ym: string): number {
-  return Math.max(0, Math.round((settings.basicBudget - plannedBasicForMonth(ym, settings)) * 100) / 100);
+  const effBasic = getMonthVacationSummary(ym, settings).basicBudget;
+  return Math.max(0, Math.round((effBasic - plannedBasicForMonth(ym, settings)) * 100) / 100);
 }
 
 export function specialBasicAllowanceUsed(txs: Transaction[], settings: Settings, ym: string): number {
@@ -130,10 +154,11 @@ export function isSpreadExpense(tx: Transaction): boolean {
 }
 
 /** Exact cent allocation: e.g. ¥100 / 3 = 33.34 + 33.33 + 33.33. */
-export function expenseOnDate(tx: Transaction, dateStr: string): number {
+export function expenseOnDate(tx: Transaction, dateStr: string, settings?: Settings): number {
   if (!isBudgetTrackedExpense(tx)) return 0;
   if (tx.bucket === 'special') return 0;
   const date = normalizeTxDate(dateStr);
+  if (settings?.vacationPeriods?.length && isVacationAwayDay(date, settings.vacationPeriods)) return 0;
   if (!isSpreadExpense(tx)) return normalizeTxDate(tx.date) === date ? tx.amountRmb : 0;
   const offset = differenceInCalendarDays(parseLocalDate(date), parseLocalDate(tx.date));
   const days = tx.spreadDays!;
@@ -143,21 +168,29 @@ export function expenseOnDate(tx: Transaction, dateStr: string): number {
   return (base + (offset < cents % days ? 1 : 0)) / 100;
 }
 
-export function expenseInMonth(tx: Transaction, ym: string): number {
+export function expenseInMonth(tx: Transaction, ym: string, settings?: Settings): number {
   if (!isBudgetTrackedExpense(tx)) return 0;
-  if (tx.bucket === 'special') return normalizeTxDate(tx.date).startsWith(ym) ? tx.amountRmb : 0;
-  if (!isSpreadExpense(tx)) return normalizeTxDate(tx.date).startsWith(ym) ? tx.amountRmb : 0;
+  const txDate = normalizeTxDate(tx.date);
+  if (tx.bucket === 'special') {
+    if (settings?.vacationPeriods?.length && isVacationAwayDay(txDate, settings.vacationPeriods)) return 0;
+    return txDate.startsWith(ym) ? tx.amountRmb : 0;
+  }
+  if (!isSpreadExpense(tx)) {
+    if (settings?.vacationPeriods?.length && isVacationAwayDay(txDate, settings.vacationPeriods)) return 0;
+    return txDate.startsWith(ym) ? tx.amountRmb : 0;
+  }
   const start = parseLocalDate(tx.date);
   let cents = 0;
   for (let i = 0; i < tx.spreadDays!; i++) {
     const day = format(addDays(start, i), 'yyyy-MM-dd');
-    if (day.startsWith(ym)) cents += Math.round(expenseOnDate(tx, day) * 100);
+    if (day.startsWith(ym)) cents += Math.round(expenseOnDate(tx, day, settings) * 100);
   }
   return cents / 100;
 }
 
 function netSpendInMonth(
   txs: Transaction[], ym: string, bucket: 'basic' | 'special', opts: { includeSpecial: boolean },
+  settings?: Settings,
 ): number {
   let cents = 0;
   for (const tx of txs) {
@@ -165,8 +198,10 @@ function netSpendInMonth(
       isBudgetTrackedExpense(tx);
     if (tx.bucket !== bucket || (!opts.includeSpecial && tx.isSpecial && !basicException)) continue;
     if (isBudgetIncome(tx)) {
-      if (normalizeTxDate(tx.date).startsWith(ym)) cents -= Math.round(tx.amountRmb * 100);
-    } else cents += Math.round(expenseInMonth(tx, ym) * 100);
+      const txDate = normalizeTxDate(tx.date);
+      if (settings?.vacationPeriods?.length && isVacationAwayDay(txDate, settings.vacationPeriods)) continue;
+      if (txDate.startsWith(ym)) cents -= Math.round(tx.amountRmb * 100);
+    } else cents += Math.round(expenseInMonth(tx, ym, settings) * 100);
   }
   return cents / 100;
 }
@@ -217,7 +252,7 @@ export function monthBasicUsed(
   ym: string,
   opts: { includeSpecial: boolean },
 ): number {
-  const fromTxs = netSpendInMonth(txs, ym, 'basic', opts);
+  const fromTxs = netSpendInMonth(txs, ym, 'basic', opts, settings);
   const open = monthOpeningUsed(settings, ym).basicUsed;
   return Math.round((fromTxs + open) * 100) / 100;
 }
@@ -229,7 +264,7 @@ export function monthSpecialUsed(
   ym: string,
   opts: { includeSpecial: boolean },
 ): number {
-  const fromTxs = netSpendInMonth(txs, ym, 'special', opts);
+  const fromTxs = netSpendInMonth(txs, ym, 'special', opts, settings);
   const open = monthOpeningUsed(settings, ym).specialUsed;
   return Math.round((fromTxs + open) * 100) / 100;
 }
@@ -241,13 +276,14 @@ export function dayNetBasic(
   settings?: Settings,
 ): number {
   const day = normalizeTxDate(dateStr);
+  if (settings?.vacationPeriods?.length && isVacationAwayDay(day, settings.vacationPeriods)) return 0;
   let cents = 0;
   for (const tx of txs) {
     const basicException = tx.bucket === 'basic' && tx.type === 'expense' && tx.isSpecial;
     if (tx.bucket !== 'basic' || (!opts.includeSpecial && tx.isSpecial && !basicException)) continue;
     if (basicException) continue;
     if (isBudgetIncome(tx) && normalizeTxDate(tx.date) === day) cents -= Math.round(tx.amountRmb * 100);
-    else cents += Math.round(expenseOnDate(tx, day) * 100);
+    else cents += Math.round(expenseOnDate(tx, day, settings) * 100);
   }
   if (settings) cents += Math.round(specialBasicOverflowOnDate(txs, settings, day) * 100);
   return cents / 100;
@@ -321,24 +357,29 @@ export function monthPaceSnapshot(
   const end = endOfMonth(start);
   const through = startOfDay(today) < start ? null : startOfDay(today) > end ? end : startOfDay(today);
   const dates = through ? eachDayOfInterval({ start, end: through }) : [];
+  const vac = getMonthVacationSummary(ym, settings);
   const opening = monthOpeningUsed(settings, ym);
   let basicCents = Math.round(opening.basicUsed * 100);
+  let elapsedWeighted = 0;
   for (const date of dates) {
     const day = format(date, 'yyyy-MM-dd');
     basicCents += Math.round(dayNetBasic(txs, day, opts, settings) * 100);
+    elapsedWeighted += getDayBudgetWeight(day, settings.vacationPeriods);
   }
   const basicUsed = basicCents / 100;
   const specialUsed = monthSpecialUsed(txs, settings, ym, opts);
   const totalUsed = Math.round((basicUsed + specialUsed) * 100) / 100;
-  const totalBudget = settings.basicBudget + settings.specialBudget;
-  const totalDays = eachDayOfInterval({ start, end }).length;
-  const elapsedDays = dates.length;
-  const daysLeft = Math.max(0, totalDays - elapsedDays);
-  const pacedBudget = Math.round(totalBudget * elapsedDays / totalDays * 100) / 100;
+  const totalBudget = vac.totalBudget;
+  const totalDays = vac.hasVacation ? vac.activeDays : vac.totalDays;
+  const elapsedDays = vac.hasVacation ? Math.round(elapsedWeighted * 10) / 10 : dates.length;
+  const daysLeft = Math.max(0, Math.round((totalDays - elapsedDays) * 10) / 10);
+  const pacedBudget = totalDays > 0 ? Math.round(totalBudget * elapsedDays / totalDays * 100) / 100 : 0;
   const paceDifference = Math.round((pacedBudget - totalUsed) * 100) / 100;
   const totalRemaining = Math.round((totalBudget - totalUsed) * 100) / 100;
   return {
     basicUsed, specialUsed, totalUsed, totalBudget, totalDays, elapsedDays, daysLeft,
+    basicBudget: vac.basicBudget, specialBudget: vac.specialBudget,
+    hasVacation: vac.hasVacation, calendarDays: vac.totalDays,
     pacedBudget, paceDifference, totalRemaining,
     basicPlanned: plannedBasicToDate(ym, today, settings),
   };
@@ -374,22 +415,25 @@ export function buildAdvice(
   const s = monthPaceSnapshot(txs, settings, ym, today,
     { includeSpecial: settings.includeSpecialInAdvice });
   const money = (n: number) => `¥${Math.abs(n).toFixed(2)}`;
+  const dayPrefix = s.hasVacation
+    ? `本月有效在校 ${formatActiveDays(s.elapsedDays)}/${formatActiveDays(s.totalDays)} 天（共 ${s.calendarDays} 天，已按假期折算预算）。`
+    : `本月已过 ${s.elapsedDays}/${s.totalDays} 天。`;
   const tips = [
-    `本月已过 ${s.elapsedDays}/${s.totalDays} 天。基础生活已用 ${money(s.basicUsed)} / ${money(settings.basicBudget)}；截至今天按每日计划可用 ${money(s.basicPlanned)}，${s.basicUsed <= s.basicPlanned ? `少花 ${money(s.basicPlanned - s.basicUsed)}` : `多花 ${money(s.basicUsed - s.basicPlanned)}`}。`,
-    `专项支出已用 ${money(s.specialUsed)} / ${money(settings.specialBudget)}；这是整月额度，不会占用每天的基础生活预算。`,
+    `${dayPrefix}基础生活已用 ${money(s.basicUsed)} / ${money(s.basicBudget)}；截至今天按每日计划可用 ${money(s.basicPlanned)}，${s.basicUsed <= s.basicPlanned ? `少花 ${money(s.basicPlanned - s.basicUsed)}` : `多花 ${money(s.basicUsed - s.basicPlanned)}`}。`,
+    `专项支出已用 ${money(s.specialUsed)} / ${money(s.specialBudget)}；这是整月额度，不会占用每天的基础生活预算。`,
     s.totalRemaining >= 0
-      ? `两类预算合计还剩 ${money(s.totalRemaining)}，这是按整月预算计算的余额，并非今天可用金额。`
+      ? `两类预算合计还剩 ${money(s.totalRemaining)}，这是按本月有效预算计算的余额，并非今天可用金额。`
       : `两类预算合计已超 ${money(-s.totalRemaining)}，建议减少可推迟的专项开销。`,
     s.daysLeft > 0
-      ? settings.basicBudget - s.basicUsed >= 0
-        ? `基础生活还剩 ${money(settings.basicBudget - s.basicUsed)}，余下 ${s.daysLeft} 天平均每天可用约 ${money((settings.basicBudget - s.basicUsed) / s.daysLeft)}；专项剩额单独看。`
-        : `基础生活已超 ${money(s.basicUsed - settings.basicBudget)}；余下 ${s.daysLeft} 天，建议优先保障吃饭和交通。`
+      ? s.basicBudget - s.basicUsed >= 0
+        ? `基础生活还剩 ${money(s.basicBudget - s.basicUsed)}，余下 ${formatActiveDays(s.daysLeft)} 天平均每天可用约 ${money((s.basicBudget - s.basicUsed) / s.daysLeft)}；专项剩额单独看。`
+        : `基础生活已超 ${money(s.basicUsed - s.basicBudget)}；余下 ${formatActiveDays(s.daysLeft)} 天，建议优先保障吃饭和交通。`
       : s.totalRemaining >= 0
-        ? `本月结束时预计结余 ${money(s.totalRemaining)}。`
-        : `本月结束时预计超支 ${money(-s.totalRemaining)}。`,
+        ? `本月有效在校期结束时预计结余 ${money(s.totalRemaining)}。`
+        : `本月有效在校期结束时预计超支 ${money(-s.totalRemaining)}。`,
   ];
-  if (settings.specialBudget > 0 && settings.specialBudget - s.specialUsed < settings.specialBudget * 0.1) {
-    tips.push(`专项额度只剩 ${money(settings.specialBudget - s.specialUsed)}，会员与日用品等新增开销要留意。`);
+  if (s.specialBudget > 0 && s.specialBudget - s.specialUsed < s.specialBudget * 0.1) {
+    tips.push(`专项额度只剩 ${money(s.specialBudget - s.specialUsed)}，会员与日用品等新增开销要留意。`);
   }
   if (!settings.includeSpecialInAdvice) {
     tips.push('上述实际净支出已排除标为「特例」的记录。');

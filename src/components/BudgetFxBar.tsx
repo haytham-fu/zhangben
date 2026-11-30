@@ -32,7 +32,7 @@ export function BudgetFxBar({ store }: Props) {
   const [convAmounts, setConvAmounts] = useState<Partial<Record<ForeignCurrency, string>>>({});
 
   const preferred = normalizePreferredCurrencies(settings.preferredCurrencies);
-  const { basicUsed, specialUsed, basicRemain: basicLeft, specialRemain: specialLeft } = monthStats;
+  const { basicUsed, specialUsed, basicBudget, specialBudget, basicRemain: basicLeft, specialRemain: specialLeft, vacation } = monthStats;
   const isLive = settings.fxRateMode === 'live';
 
   function togglePreferred(c: Currency) {
@@ -90,7 +90,7 @@ export function BudgetFxBar({ store }: Props) {
               {formatRmb(basicLeft)}
             </div>
             <div className="hint" style={{ margin: '4px 0 0' }}>
-              预算 {formatRmb(settings.basicBudget)} · 已用 {formatRmb(basicUsed)}
+              {vacation.hasVacation ? '折算' : '预算'} {formatRmb(basicBudget)} · 已用 {formatRmb(basicUsed)}
             </div>
           </div>
           <div className="stat-pill">
@@ -99,7 +99,7 @@ export function BudgetFxBar({ store }: Props) {
               {formatRmb(specialLeft)}
             </div>
             <div className="hint" style={{ margin: '4px 0 0' }}>
-              预算 {formatRmb(settings.specialBudget)} · 已用 {formatRmb(specialUsed)}
+              {vacation.hasVacation ? '折算' : '预算'} {formatRmb(specialBudget)} · 已用 {formatRmb(specialUsed)}
             </div>
           </div>
         </div>

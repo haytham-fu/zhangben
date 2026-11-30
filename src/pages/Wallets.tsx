@@ -6,6 +6,7 @@ import type { Store } from '../hooks/useStore';
 import type { Wallet, WalletTransferSource } from '../types';
 import { budgetStatus, monthBasicUsed, monthSpecialUsed } from '../utils/budget';
 import { formatRmb } from '../utils/currency';
+import { formatActiveDays } from '../utils/vacation';
 import {
   isMonthSettled,
   isPigWallet,
@@ -48,6 +49,7 @@ export function WalletsPage({ store }: Props) {
     settings,
     transactions,
     currentYm,
+    monthStats,
     addWallet,
     updateWallet,
     removeWallet,
@@ -72,7 +74,7 @@ export function WalletsPage({ store }: Props) {
     includeSpecial: settings.includeSpecialInAdvice,
   });
   const specialUsed = monthSpecialUsed(transactions, settings, currentYm, { includeSpecial: true });
-  const totalBudget = settings.basicBudget + settings.specialBudget;
+  const { basicBudget, specialBudget, totalBudget, vacation } = monthStats;
   const totalRemain = Math.round((totalBudget - basicUsed - specialUsed) * 100) / 100;
   const canTransfer = transferableRemain(settings, wallets, transactions, currentYm);
   const settled = isMonthSettled(settings, currentYm);
@@ -171,6 +173,9 @@ export function WalletsPage({ store }: Props) {
       >
         <p className="hint" style={{ marginBottom: 8 }}>
           创建时只需名称和颜色；从「本月总预算剩余」转入金额。记账时可关联小荷包扣减余额。
+          {vacation.hasVacation
+            ? `（本月在校 ${formatActiveDays(vacation.activeDays)}/${vacation.totalDays} 天，已按比例折算预算）`
+            : ''}
         </p>
         <div className="stat-grid">
           <div className="stat-pill">
@@ -198,7 +203,7 @@ export function WalletsPage({ store }: Props) {
               <p className="hint" style={{ margin: '4px 0 0' }}>
                 {pig.balance < 0
                   ? '余额为负表示欠小钱猪（超支已记入）'
-                  : '月末盈余转入 · 超支从这里扣'}
+                  : '月末或放假开始时盈余转入 · 超支从这里扣'}
               </p>
             </div>
           </div>
@@ -228,7 +233,10 @@ export function WalletsPage({ store }: Props) {
             ) : (
               <p className="hint" style={{ margin: 0 }}>
                 本月预计{settlePreview >= 0 ? '盈余' : '超支'} {formatRmb(Math.abs(settlePreview))}
-                {' · '}下月首次打开时自动结算
+                {' · '}
+                {vacation.hasVacation && vacation.lastActiveDate
+                  ? `${vacation.lastActiveDate} 放假开始后自动结算`
+                  : '下月首次打开时自动结算'}
               </p>
             )}
           </div>
@@ -263,11 +271,11 @@ export function WalletsPage({ store }: Props) {
       )}
 
       <div className="wallet-peer-grid">
-        <GlassCard title="基础生活">
+        <GlassCard title={vacation.hasVacation ? '基础生活（假期折算）' : '基础生活'}>
           <div className="wallet-bucket-meta">
             <div className="stat-pill">
               <div className="k">预算</div>
-              <div className="v">{formatRmb(settings.basicBudget)}</div>
+              <div className="v">{formatRmb(basicBudget)}</div>
             </div>
             <div className="stat-pill">
               <div className="k">本月已用</div>
@@ -275,25 +283,25 @@ export function WalletsPage({ store }: Props) {
             </div>
             <div className="stat-pill">
               <div className="k">剩余</div>
-              <div className={`v ${settings.basicBudget - basicUsed < 0 ? 'neg' : ''}`}>
-                {formatRmb(settings.basicBudget - basicUsed)}
+              <div className={`v ${basicBudget - basicUsed < 0 ? 'neg' : ''}`}>
+                {formatRmb(basicBudget - basicUsed)}
               </div>
             </div>
           </div>
           <ProgressBar
             label="本月进度"
             used={basicUsed}
-            budget={settings.basicBudget}
-            status={budgetStatus(basicUsed, settings.basicBudget)}
+            budget={basicBudget}
+            status={budgetStatus(basicUsed, basicBudget)}
             remainLabel
           />
         </GlassCard>
 
-        <GlassCard title="专项">
+        <GlassCard title={vacation.hasVacation ? '专项（假期折算）' : '专项'}>
           <div className="wallet-bucket-meta">
             <div className="stat-pill">
               <div className="k">预算</div>
-              <div className="v">{formatRmb(settings.specialBudget)}</div>
+              <div className="v">{formatRmb(specialBudget)}</div>
             </div>
             <div className="stat-pill">
               <div className="k">本月已用</div>
@@ -301,16 +309,16 @@ export function WalletsPage({ store }: Props) {
             </div>
             <div className="stat-pill">
               <div className="k">剩余</div>
-              <div className={`v ${settings.specialBudget - specialUsed < 0 ? 'neg' : ''}`}>
-                {formatRmb(settings.specialBudget - specialUsed)}
+              <div className={`v ${specialBudget - specialUsed < 0 ? 'neg' : ''}`}>
+                {formatRmb(specialBudget - specialUsed)}
               </div>
             </div>
           </div>
           <ProgressBar
             label="本月进度"
             used={specialUsed}
-            budget={settings.specialBudget}
-            status={budgetStatus(specialUsed, settings.specialBudget)}
+            budget={specialBudget}
+            status={budgetStatus(specialUsed, specialBudget)}
             remainLabel
           />
         </GlassCard>

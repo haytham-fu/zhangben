@@ -16,6 +16,7 @@ import {
   weekdayLabel,
 } from '../utils/budget';
 import { formatRmb } from '../utils/currency';
+import { formatActiveDays } from '../utils/vacation';
 
 interface Props {
   store: Store;
@@ -31,7 +32,19 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
     ? Object.values(settings.dailyPlan).some((v) => typeof v === 'number' && v > 0)
     : false);
   const opts = { includeSpecial: settings.includeSpecialInAdvice };
-  const { basicUsed, specialUsed, totalBudget, totalUsed, totalRemain, todayUsed, todayPlan } = monthStats;
+  const {
+    basicBudget,
+    specialBudget,
+    basicUsed,
+    specialUsed,
+    totalBudget,
+    totalUsed,
+    totalRemain,
+    todayUsed,
+    todayPlan,
+    todayStatus,
+    vacation,
+  } = monthStats;
   const isSat = new Date().getDay() === 6;
   const satMode = getSatMode(todayStr, settings);
   const advice = planUseful && budgetsSet
@@ -55,7 +68,7 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
     for (const t of transactions) {
       if (!isBudgetExpense(t)) continue;
       if (!opts.includeSpecial && t.isSpecial) continue;
-      const amount = expenseInMonth(t, currentYm);
+      const amount = expenseInMonth(t, currentYm, settings);
       if (amount > 0) map.set(t.categoryId, (map.get(t.categoryId) ?? 0) + amount);
     }
     return [...map.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6);
@@ -70,7 +83,17 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
       />
 
       <GlassCard title={`今日 · ${weekdayLabel(todayStr)} ${format(new Date(), 'M/d')}`}>
-        {planUseful ? (
+        {todayStatus === 'away' && (
+          <p className="vacation-banner is-away" role="status">
+            🏖️ 放假离港中 · 今日暂停记账（不计入日计划与月预算）
+          </p>
+        )}
+        {todayStatus === 'half' && (
+          <p className="vacation-banner is-half" role="status">
+            ✈️ 离港/返港日 · 今日基础计划额度已减半（÷2）
+          </p>
+        )}
+        {planUseful && todayStatus !== 'away' ? (
           <ProgressBar
             label="今日基础 vs 计划"
             used={Math.max(0, todayUsed)}
@@ -79,14 +102,14 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
             extra={todayUsed < 0 ? `含收入抵扣后净额 ${formatRmb(todayUsed)}` : undefined}
           />
         ) : null}
-        <div className={`stat-grid ${planUseful ? 'section-gap' : ''}`}>
+        <div className={`stat-grid ${planUseful && todayStatus !== 'away' ? 'section-gap' : ''}`}>
           <div className="stat-pill">
             <div className="k">今日基础净支出</div>
             <div className="v">{formatRmb(todayUsed)}</div>
           </div>
         </div>
         <p className="hint section-gap">每日只对照基础生活计划；专项支出在本月额度中按实际金额累计。</p>
-        {planUseful && isSat && (
+        {planUseful && isSat && todayStatus !== 'away' && (
           <div className="section-gap">
             <p className="hint" style={{ marginBottom: 8 }}>
               周六模式（影响今日计划）
@@ -112,6 +135,12 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
       </GlassCard>
 
       <GlassCard title={budgetsSet ? (planUseful ? '本月预算' : '本月汇总') : '本月汇总'}>
+        {vacation.hasVacation && budgetsSet && (
+          <p className="vacation-banner" role="status">
+            含假期折算：本月在校 {formatActiveDays(vacation.activeDays)}/{vacation.totalDays} 天（满月{' '}
+            {formatRmb(settings.basicBudget + settings.specialBudget)} → 折算后 {formatRmb(totalBudget)}）
+          </p>
+        )}
         {budgetsSet && settings.showMonthlyBudgetProgress !== false && (
           <div className="month-budget-hero">
             <ProgressBar
@@ -152,16 +181,16 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
         {planUseful && budgetsSet ? (
           <>
             <ProgressBar
-              label={`基础生活 ${settings.basicBudget}`}
+              label={`基础生活 ${basicBudget}${vacation.hasVacation ? '（折算）' : ''}`}
               used={basicUsed}
-              budget={settings.basicBudget}
-              status={budgetStatus(basicUsed, settings.basicBudget)}
+              budget={basicBudget}
+              status={budgetStatus(basicUsed, basicBudget)}
             />
             <ProgressBar
-              label={`专项 ${settings.specialBudget}`}
+              label={`专项 ${specialBudget}${vacation.hasVacation ? '（折算）' : ''}`}
               used={specialUsed}
-              budget={settings.specialBudget}
-              status={budgetStatus(specialUsed, settings.specialBudget)}
+              budget={specialBudget}
+              status={budgetStatus(specialUsed, specialBudget)}
             />
             {settings.showMonthlyBudgetProgress === false && (
               <ProgressBar

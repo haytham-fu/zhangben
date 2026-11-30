@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { v4 as uuid } from 'uuid';
 import { AmountInput } from '../components/AmountInput';
 import { GlassCard } from '../components/GlassCard';
 import type { Store } from '../hooks/useStore';
@@ -22,6 +23,11 @@ import {
   syncExportFilename,
   type SyncImportMode,
 } from '../utils/sync';
+import {
+  mergeVacationPeriods,
+  parseIcsVacationEvents,
+  type ParsedIcsVacationEvent,
+} from '../utils/vacation';
 
 interface Props {
   store: Store;
@@ -41,6 +47,7 @@ export function SettingsPage({ store }: Props) {
   const fileRef = useRef<HTMLInputElement>(null);
   const profileFileRef = useRef<HTMLInputElement>(null);
   const syncFileRef = useRef<HTMLInputElement>(null);
+  const icsFileRef = useRef<HTMLInputElement>(null);
   const [planOpen, setPlanOpen] = useState(false);
   const [jpgBusy, setJpgBusy] = useState(false);
   const [profileUrl, setProfileUrl] = useState('');
@@ -53,6 +60,12 @@ export function SettingsPage({ store }: Props) {
   const [syncUrlDraft, setSyncUrlDraft] = useState(settings.lastSyncUrl ?? '');
   const [importMode, setImportMode] = useState<SyncImportMode>('merge');
   const [pendingPair, setPendingPair] = useState<string | null>(null);
+  const [vacLabel, setVacLabel] = useState('');
+  const [vacLeave, setVacLeave] = useState('');
+  const [vacReturn, setVacReturn] = useState('');
+  const [vacMsg, setVacMsg] = useState('');
+  const [icsCandidates, setIcsCandidates] = useState<ParsedIcsVacationEvent[]>([]);
+  const [icsSelected, setIcsSelected] = useState<Record<string, boolean>>({});
 
   const dp = settings.dailyPlan;
   const planOn = settings.dailyPlanCompareEnabled === true;
@@ -193,6 +206,57 @@ export function SettingsPage({ store }: Props) {
   }
 
 
+  const vacationPeriods = settings.vacationPeriods ?? [];
+
+  function addManualVacation() {
+    if (!vacLeave || !vacReturn) {
+      setVacMsg('请先选择离开香港和返回香港的日期');
+      return;
+    }
+    const leaveDate = vacLeave <= vacReturn ? vacLeave : vacReturn;
+    const returnDate = vacLeave <= vacReturn ? vacReturn : vacLeave;
+    const next = mergeVacationPeriods(vacationPeriods, [
+      {
+        id: uuid(),
+        label: vacLabel.trim() || '寒暑假离港',
+        leaveDate,
+        returnDate,
+      },
+    ]);
+    updateSettings({ vacationPeriods: next });
+    setVacLabel('');
+    setVacLeave('');
+    setVacReturn('');
+    setVacMsg(`已添加：${leaveDate} → ${returnDate}`);
+  }
+
+  function confirmIcsImport() {
+    const picked = icsCandidates.filter((ev) => icsSelected[ev.uid]);
+    if (picked.length === 0) {
+      setVacMsg('请至少勾选一条假期日程');
+      return;
+    }
+    const next = mergeVacationPeriods(
+      vacationPeriods,
+      picked.map((ev) => ({
+        id: uuid(),
+        label: ev.label,
+        leaveDate: ev.leaveDate,
+        returnDate: ev.returnDate,
+      })),
+    );
+    updateSettings({ vacationPeriods: next });
+    setIcsCandidates([]);
+    setIcsSelected({});
+    setVacMsg(`已导入 ${picked.length} 段假期`);
+  }
+
+  function removeVacation(id: string) {
+    updateSettings({
+      vacationPeriods: vacationPeriods.filter((p) => p.id !== id),
+    });
+  }
+
   return (
     <>
       <GlassCard title="计划对照">
@@ -210,6 +274,140 @@ export function SettingsPage({ store }: Props) {
             onClick={() => updateSettings({ dailyPlanCompareEnabled: !planOn })}
           />
         </div>
+      </GlassCard>
+
+      <GlassCard title="寒暑假 / 离港暂停">
+        <p className="hint" style={{ marginTop: 0 }}>
+          导入苹果日历（.ics）或手动添加寒暑假离港日期：离港/返港当天基础计划减半（÷2），中间整天暂停记账与定时支出，当月预算按在校天数同比例折算，并在放假开始时自动将结余存入小钱猪。
+        </p>
+
+        <button
+          type="button"
+          className="btn btn-primary btn-block section-gap"
+          onClick={() => icsFileRef.current?.click()}
+        >
+          导入苹果日历 (.ics)
+        </button>
+        <input
+          ref={icsFileRef}
+          type="file"
+          accept=".ics,text/calendar"
+          hidden
+          onChange={async (e) => {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            setVacMsg('');
+            try {
+              const parsed = parseIcsVacationEvents(await file.text());
+              if (parsed.length === 0) {
+                setVacMsg('未在日历文件中找到有效日程，请检查导出文件');
+                setIcsCandidates([]);
+              } else {
+                setIcsCandidates(parsed);
+                const initSel: Record<string, boolean> = {};
+                for (const ev of parsed) initSel[ev.uid] = ev.suggested;
+                setIcsSelected(initSel);
+                setVacMsg(`已解析 ${parsed.length} 条日程，已默认勾选寒暑假/多日假期，确认后导入：`);
+              }
+            } catch {
+              setVacMsg('读取日历文件失败，请重新导出 .ics 后再试');
+            }
+            e.target.value = '';
+          }}
+        />
+
+        {icsCandidates.length > 0 && (
+          <div className="ics-preview-box">
+            <p className="sheet-section-label">勾选要作为离港假期的日程</p>
+            <ul className="ics-preview-list">
+              {icsCandidates.map((ev) => (
+                <li key={ev.uid} className="ics-preview-item">
+                  <label className="ics-preview-label">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(icsSelected[ev.uid])}
+                      onChange={(e) =>
+                        setIcsSelected((prev) => ({ ...prev, [ev.uid]: e.target.checked }))
+                      }
+                    />
+                    <div>
+                      <strong>{ev.label}</strong>
+                      <span className="hint" style={{ margin: 0 }}>
+                        {ev.leaveDate} → {ev.returnDate}（共 {ev.durationDays} 天）
+                      </span>
+                    </div>
+                  </label>
+                </li>
+              ))}
+            </ul>
+            <div className="row-2">
+              <button type="button" className="btn btn-primary btn-sm" onClick={confirmIcsImport}>
+                确认导入所选
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  setIcsCandidates([]);
+                  setIcsSelected({});
+                }}
+              >
+                取消
+              </button>
+            </div>
+          </div>
+        )}
+
+        <p className="sheet-section-label section-gap">手动添加离港假期</p>
+        <div className="field">
+          <label>假期名称（可选）</label>
+          <input
+            type="text"
+            placeholder="例如 2026寒假"
+            value={vacLabel}
+            onChange={(e) => setVacLabel(e.target.value)}
+          />
+        </div>
+        <div className="row-2">
+          <div className="field">
+            <label>离开香港日期</label>
+            <input type="date" value={vacLeave} onChange={(e) => setVacLeave(e.target.value)} />
+          </div>
+          <div className="field">
+            <label>返回香港日期</label>
+            <input type="date" value={vacReturn} onChange={(e) => setVacReturn(e.target.value)} />
+          </div>
+        </div>
+        <button type="button" className="btn btn-secondary btn-block" onClick={addManualVacation}>
+          添加假期时段
+        </button>
+
+        {vacMsg && <p className="hint section-gap">{vacMsg}</p>}
+
+        {vacationPeriods.length > 0 && (
+          <div className="section-gap">
+            <p className="sheet-section-label">已生效的假期时段</p>
+            <ul className="vacation-list">
+              {vacationPeriods.map((p) => (
+                <li key={p.id} className="vacation-item">
+                  <div className="vacation-item-body">
+                    <strong>{p.label}</strong>
+                    <span className="hint" style={{ margin: 0 }}>
+                      {p.leaveDate} 离港 → {p.returnDate} 返港
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    onClick={() => removeVacation(p.id)}
+                  >
+                    删除
+                  </button>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </GlassCard>
 
       <GlassCard title="外观">

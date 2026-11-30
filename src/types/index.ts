@@ -223,9 +223,21 @@ export interface PairedDevice {
   lastSyncAt: string;
 }
 
+export interface VacationPeriod {
+  id: string;
+  /** 假期名称，如「2026寒假」「暑假离港」 */
+  label: string;
+  /** 离开香港日期 (YYYY-MM-DD)：当天生活费按原日计划 ÷ 2 */
+  leaveDate: string;
+  /** 返回香港日期 (YYYY-MM-DD)：当天生活费按原日计划 ÷ 2；中间日期暂停记账 */
+  returnDate: string;
+}
+
 export interface Settings {
   basicBudget: number;
   specialBudget: number;
+  /** 寒暑假/离港暂停记账区间 */
+  vacationPeriods?: VacationPeriod[];
   /** Marks the one-time correction of legacy special-category transactions. */
   specialBucketRepairVersion?: 1;
   /** Fixed RMB per 1 foreign unit (RMB = 1 always) */

@@ -2,6 +2,7 @@ import { addDays, differenceInCalendarDays, endOfMonth, format, isValid, parseIS
 import type { AppState, DailyFixedExpense, Transaction } from '../types';
 import { isCurrency } from './currency';
 import { roundMoney } from './grocery';
+import { isVacationAwayDay } from './vacation';
 
 function validDay(value: unknown): value is string {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
@@ -98,6 +99,8 @@ export function materializeDailyFixed(state: AppState, today: string): AppState 
   const rules = state.settings.dailyFixedExpenses ?? [];
   if (rules.length === 0) return state;
   const byId = new Map(rules.map((r) => [r.id, r]));
+  const periods = state.settings.vacationPeriods ?? [];
+  const settled = new Set(state.settings.settledMonths ?? []);
   const seen = new Set<string>();
   let changed = false;
   const kept = state.transactions.filter((tx) => {
@@ -108,6 +111,10 @@ export function materializeDailyFixed(state: AppState, today: string): AppState 
       return false;
     }
     if (rule?.stoppedOn && tx.date >= rule.stoppedOn) {
+      changed = true;
+      return false;
+    }
+    if (periods.length > 0 && !settled.has(tx.date.slice(0, 7)) && isVacationAwayDay(tx.date, periods)) {
       changed = true;
       return false;
     }
@@ -123,6 +130,7 @@ export function materializeDailyFixed(state: AppState, today: string): AppState 
     const rule = byId.get(tx.dailyFixedRuleId);
     if (!rule) return tx;
     if (rule.stoppedOn || rule.startDate > today) { changed = true; return null; }
+    if (periods.length > 0 && isVacationAwayDay(today, periods)) { changed = true; return null; }
     if (!isScheduledChargeDay(rule, today)) { changed = true; return null; }
     if (tx.amountRmb === rule.amountRmb && tx.amount === (rule.amount ?? rule.amountRmb) &&
         tx.currency === (rule.currency ?? 'RMB') && tx.rate === (rule.rate ?? 1) && tx.categoryId === rule.categoryId &&
@@ -139,7 +147,7 @@ export function materializeDailyFixed(state: AppState, today: string): AppState 
       const date = format(day, 'yyyy-MM-dd');
       if (date > today || (last && date >= last)) break;
       const key = `${rule.id}:${date}`;
-      if (!seen.has(key) && isScheduledChargeDay(rule, date)) {
+      if (!seen.has(key) && !isVacationAwayDay(date, periods) && isScheduledChargeDay(rule, date)) {
         added.push(dailyFixedTransaction(rule, date));
         seen.add(key);
       }

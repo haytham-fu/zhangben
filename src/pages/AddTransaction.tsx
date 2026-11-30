@@ -27,6 +27,7 @@ import { ModalPortal } from '../components/ModalPortal';
 import { OcrImport } from './OcrImport';
 import { isPigWallet, PIG_WALLET_ID, sourceAvail } from '../utils/wallets';
 import { surplusBasicAllowance } from '../utils/budget';
+import { getDayBudgetStatus } from '../utils/vacation';
 
 interface Props {
   store: Store;
@@ -583,6 +584,16 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
                 <label>日期</label>
                 <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
               </div>
+              {getDayBudgetStatus(date, settings.vacationPeriods) === 'away' && (
+                <p className="vacation-banner is-away" role="status">
+                  🏖️ 所选日期处于放假离港期间：流水仍可保存备查，但不计入本月生活费预算与小钱猪结算
+                </p>
+              )}
+              {getDayBudgetStatus(date, settings.vacationPeriods) === 'half' && (
+                <p className="vacation-banner is-half" role="status">
+                  ✈️ 所选日期为离港/返港日：当日基础计划额度已减半（÷2）
+                </p>
+              )}
               <div className="row-2">
                 <div className="field">
                   <label>金额</label>
@@ -1001,6 +1012,11 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
               <label>日期</label>
               <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
             </div>
+            {mode === 'income' && getDayBudgetStatus(date, settings.vacationPeriods) === 'away' && (
+              <p className="vacation-banner is-away" role="status">
+                🏖️ 所选日期处于放假离港期间：记入本月收入不会参与本月生活费折算；若要存起来可直接选「存入小钱猪/小荷包」
+              </p>
+            )}
             <div className="row-2">
               <div className="field">
                 <label>金额</label>

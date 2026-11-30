@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: Settings = {
     sun: 0,
   },
   dailyFixedExpenses: [],
+  vacationPeriods: [],
   defaultSatMode: 'play',
   satModeOverrides: {},
   includeSpecialInAdvice: true,

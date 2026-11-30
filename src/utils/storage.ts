@@ -13,6 +13,7 @@ import { normalizeTxDate } from './dates';
 import { ensureDeviceSettings, normalizeLinkCode, normalizePairedDevices, normalizeDeviceName } from './device';
 import { normalizeDailyFixedExpenses } from './dailyFixed';
 import { repairLegacySpecialBuckets } from './specialBucketRepair';
+import { normalizeVacationPeriods } from './vacation';
 
 function safeParse<T>(raw: string | null): T | null {
   if (!raw) return null;
@@ -246,6 +247,7 @@ export function normalizeSettings(raw: unknown): Settings {
       typeof partial.liveRatesUpdatedAt === 'string' ? partial.liveRatesUpdatedAt : null,
     preferredCurrencies: normalizePreferredCurrencies(partial.preferredCurrencies),
     dailyFixedExpenses: normalizeDailyFixedExpenses(partial.dailyFixedExpenses),
+    vacationPeriods: normalizeVacationPeriods(partial.vacationPeriods),
     fxRateMode: partial.fxRateMode === 'live' ? 'live' : 'fixed',
     settledMonths: Array.isArray(partial.settledMonths)
       ? partial.settledMonths.filter((m): m is string => typeof m === 'string' && /^\d{4}-\d{2}$/.test(m))

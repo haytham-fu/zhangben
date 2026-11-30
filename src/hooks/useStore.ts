@@ -25,6 +25,7 @@ import { localDateStr, localMonthKey, normalizeTxDate } from '../utils/dates';
 import { mergeProfileSettings, mergeProfileTransactions, type LedgerProfilePack } from '../utils/profile';
 import { mergeSyncIntoLocal, type SyncImportMode } from '../utils/sync';
 import { materializeDailyFixed } from '../utils/dailyFixed';
+import { getDayBudgetStatus, getMonthVacationSummary } from '../utils/vacation';
 import {
   applyTransferToWallet,
   createWallet,
@@ -126,8 +127,10 @@ export function useStore() {
   // Settle recorded months after the calendar rolls over, including months
   // restored from a backup. The helper is idempotent, even in StrictMode.
   useEffect(() => {
-    const settle = () => setState((s) =>
-      settleClosedMonths(materializeDailyFixed(s, localDateStr()), localMonthKey()));
+    const settle = () => {
+      const today = localDateStr();
+      setState((s) => settleClosedMonths(materializeDailyFixed(s, today), localMonthKey(), today));
+    };
     settle();
     const timer = window.setInterval(settle, 60_000);
     const onVisible = () => {
@@ -139,7 +142,7 @@ export function useStore() {
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [state.transactions, state.settings.basicBudget, state.settings.specialBudget,
-      state.settings.monthOpening, state.settings.dailyFixedExpenses]);
+      state.settings.monthOpening, state.settings.dailyFixedExpenses, state.settings.vacationPeriods]);
 
   const updateSettings = useCallback((partial: Partial<Settings>) => {
     setState((s) => ({ ...s, settings: { ...s.settings, ...partial } }));
@@ -697,23 +700,31 @@ export function useStore() {
   /** Single reactive snapshot — all overview/calendar consumers must use this. */
   const monthStats = useMemo(() => {
     const opts = { includeSpecial: state.settings.includeSpecialInAdvice };
+    const vacation = getMonthVacationSummary(currentYm, state.settings);
     const basicUsed = monthBasicUsed(state.transactions, state.settings, currentYm, opts);
     const specialUsed = monthSpecialUsed(state.transactions, state.settings, currentYm, opts);
-    const totalBudget = state.settings.basicBudget + state.settings.specialBudget;
+    const basicBudget = vacation.basicBudget;
+    const specialBudget = vacation.specialBudget;
+    const totalBudget = vacation.totalBudget;
     const totalUsed = Math.round((basicUsed + specialUsed) * 100) / 100;
     const todayUsed = dayNetBasic(state.transactions, todayStr, opts, state.settings);
     const todayPlan = getDailyPlanAmount(todayStr, state.settings);
+    const todayStatus = getDayBudgetStatus(todayStr, state.settings.vacationPeriods);
     return {
       basicUsed,
       specialUsed,
       totalUsed,
+      basicBudget,
+      specialBudget,
       totalBudget,
-      basicRemain: Math.round((state.settings.basicBudget - basicUsed) * 100) / 100,
-      specialRemain: Math.round((state.settings.specialBudget - specialUsed) * 100) / 100,
+      basicRemain: Math.round((basicBudget - basicUsed) * 100) / 100,
+      specialRemain: Math.round((specialBudget - specialUsed) * 100) / 100,
       totalRemain: Math.round((totalBudget - totalUsed) * 100) / 100,
       todayUsed,
       todayPlan,
       todayRemain: Math.round((todayPlan - todayUsed) * 100) / 100,
+      todayStatus,
+      vacation,
       txCount: state.transactions.length,
     };
   }, [state.transactions, state.settings, currentYm, todayStr]);
