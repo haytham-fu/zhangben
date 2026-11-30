@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { startTransition, useCallback, useEffect, useRef, useState } from 'react';
 import { BottomNav, type TabId } from './components/BottomNav';
 import { useStore } from './hooks/useStore';
 import { useTactileFeedback } from './hooks/useTactileFeedback';
@@ -17,6 +17,9 @@ export default function App() {
   const store = useStore();
   useTactileFeedback();
   const [tab, setTab] = useState<TabId>('home');
+  const handleTabChange = useCallback((next: TabId) => {
+    startTransition(() => setTab(next));
+  }, []);
   const [standalone, setStandalone] = useState(false);
 
   const [deepLink, setDeepLink] = useState<DeepLinkAddPrefill | null>(null);
@@ -174,7 +177,7 @@ export default function App() {
         <SettingsPage store={store} />
       </div>
 
-      <BottomNav active={tab} onChange={setTab} />
+      <BottomNav active={tab} onChange={handleTabChange} />
     </div>
   );
 }

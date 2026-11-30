@@ -304,6 +304,7 @@ export function BottomNav({ active, onChange }: Props) {
       d.activeDrag = true;
       d.suppressNextClick = true;
       setDragging(true);
+      document.documentElement.dataset.dockDragging = 'true';
       phys.current.targetSwell = 1.18;
       try {
         nav.setPointerCapture(e.pointerId);
@@ -331,11 +332,9 @@ export function BottomNav({ active, onChange }: Props) {
     phys.current.targetRight = targetLeft + pillWidth;
     startLoop();
 
+    // Only update local icon highlight while dragging — defer heavy page switch to pointerup
     const hovered = tabAtClientX(e.clientX);
-    setVisualActive(hovered);
-    if (hovered !== activeRef.current) {
-      onChange(hovered);
-    }
+    setVisualActive((prev) => (prev === hovered ? prev : hovered));
   }
 
   function finishDrag(e: ReactPointerEvent<HTMLElement>) {
@@ -345,6 +344,7 @@ export function BottomNav({ active, onChange }: Props) {
     d.pointerId = null;
     d.activeDrag = false;
     setPressing(false);
+    delete document.documentElement.dataset.dockDragging;
 
     const nav = navRef.current;
     if (nav && wasDragging) {
@@ -362,9 +362,6 @@ export function BottomNav({ active, onChange }: Props) {
       const finalTab = tabAtClientX(e.clientX);
       setDragging(false);
       setVisualActive(finalTab);
-      if (finalTab !== activeRef.current) {
-        onChange(finalTab);
-      }
       const bounds = measureTabBounds(finalTab);
       if (bounds) {
         phys.current.targetLeft = bounds.left;
@@ -373,6 +370,11 @@ export function BottomNav({ active, onChange }: Props) {
       // Subtle release bounce impulse
       phys.current.swellV -= 1.2;
       startLoop();
+
+      // Commit the page switch ONCE on release, on the next frame so the spring kick never stalls
+      if (finalTab !== activeRef.current) {
+        window.requestAnimationFrame(() => onChange(finalTab));
+      }
 
       window.setTimeout(() => {
         dragRef.current.suppressNextClick = false;

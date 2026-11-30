@@ -1364,13 +1364,17 @@ a {
   margin: 0 auto 12px;
 }
 
-/* Pause heavy dynamic bg filters while a modal is open (scroll/GPU calm) */
-html[data-modal-open="true"][data-bg-motion="dynamic"] body {
+/* Pause heavy dynamic bg filters while a modal is open or dragging the Dock (GPU calm) */
+html[data-modal-open="true"][data-bg-motion="dynamic"] body,
+html[data-dock-dragging="true"][data-bg-motion="dynamic"] body {
   animation-play-state: paused;
 }
 html[data-modal-open="true"][data-bg-motion="dynamic"] body::before,
 html[data-modal-open="true"][data-bg-motion="dynamic"] body::after,
-html[data-modal-open="true"][data-bg-motion="dynamic"] #root::before {
+html[data-modal-open="true"][data-bg-motion="dynamic"] #root::before,
+html[data-dock-dragging="true"][data-bg-motion="dynamic"] body::before,
+html[data-dock-dragging="true"][data-bg-motion="dynamic"] body::after,
+html[data-dock-dragging="true"][data-bg-motion="dynamic"] #root::before {
   animation-play-state: paused;
 }
 
