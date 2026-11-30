@@ -68,6 +68,7 @@ export function TransactionList({ store }: Props) {
   const [payFilter, setPayFilter] = useState<PaymentMethod | 'all'>('all');
   /** all | basic living | special | wallet:<id> */
   const [partFilter, setPartFilter] = useState<'all' | 'basic' | 'special' | `wallet:${string}`>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [filterOpen, setFilterOpen] = useState(false);
   const [selected, setSelected] = useState<Transaction | null>(null);
   const [editing, setEditing] = useState<Transaction | null>(null);
@@ -92,8 +93,16 @@ export function TransactionList({ store }: Props) {
       const wid = partFilter.slice('wallet:'.length);
       txs = txs.filter((t) => t.walletId === wid);
     }
+    const q = searchQuery.trim().toLowerCase();
+    if (q) {
+      txs = txs.filter((t) => {
+        const catName = (categoryMap.get(t.categoryId)?.name ?? '').toLowerCase();
+        const noteText = (t.note ?? '').toLowerCase();
+        return catName.includes(q) || noteText.includes(q);
+      });
+    }
     return txs;
-  }, [transactions, ym, filter, payFilter, partFilter]);
+  }, [transactions, ym, filter, payFilter, partFilter, searchQuery, categoryMap]);
 
   const dayGroups = useMemo(() => groupByDay(list), [list]);
 
@@ -142,6 +151,16 @@ export function TransactionList({ store }: Props) {
             <span className="tx-filter-btn-summary">{filterSummary}</span>
             {filterActive && <span className="tx-filter-badge" aria-hidden />}
           </button>
+        </div>
+        <div className="tx-search-wrap">
+          <input
+            type="search"
+            className="tx-search-input"
+            placeholder="搜索备注或分类…"
+            aria-label="搜索流水"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+          />
         </div>
         <div className="stat-grid" style={{ marginBottom: 12 }}>
           <div className="stat-pill">

@@ -126,6 +126,20 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
                 </div>
               </div>
             </div>
+
+            {planUseful && (
+              <div className="toggle-row section-gap" style={{ paddingBottom: 0 }}>
+                <span style={{ fontSize: '0.84rem', color: 'var(--text-muted)' }}>建议含特例（请客）</span>
+                <button
+                  type="button"
+                  className={`toggle ${settings.includeSpecialInAdvice ? 'on' : ''}`}
+                  aria-label="切换是否含特例"
+                  onClick={() =>
+                    store.updateSettings({ includeSpecialInAdvice: !settings.includeSpecialInAdvice })
+                  }
+                />
+              </div>
+            )}
           </>
         ) : (
           <div className="hero-sub-grid">
@@ -235,16 +249,25 @@ export function Dashboard({ store, onOpenTx, adviceAnimated = true }: Props) {
           <ul className="tx-list">
             {catSummary.map(([id, amt]) => {
               const c = categoryMap.get(id);
+              const maxAmt = catSummary[0]?.[1] || 1;
+              const ratio = Math.max(0.06, Math.min(1, amt / maxAmt));
               return (
-                <li key={id} className="tx-item" style={{ cursor: 'default' }}>
+                <li key={id} className="tx-item cat-rank-item" style={{ cursor: 'default' }}>
                   <div className="tx-icon">
                     <span className="emoji-bubble">{c?.icon ?? '📦'}</span>
                   </div>
                   <div className="tx-body">
-                    <div className="title">{c?.name ?? id}</div>
-                    <div className="meta">{c?.bucket === 'special' ? '专项' : '基础'}</div>
+                    <div className="cat-rank-head">
+                      <span className="title">{c?.name ?? id}</span>
+                      <span className="tx-amount expense">{formatRmb(amt)}</span>
+                    </div>
+                    <div className="cat-rank-track" aria-hidden>
+                      <span
+                        className={`cat-rank-fill ${c?.bucket === 'special' ? 'is-special' : ''}`}
+                        style={{ transform: `scaleX(${ratio.toFixed(3)})` }}
+                      />
+                    </div>
                   </div>
-                  <div className="tx-amount expense">{formatRmb(amt)}</div>
                 </li>
               );
             })}

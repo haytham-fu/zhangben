@@ -74,6 +74,12 @@ export default function App() {
     };
   }, [store.settings.autoPullSync, store.settings.lastSyncUrl, store]);
 
+  const [privacyMode, setPrivacyMode] = useState(false);
+
+  useEffect(() => {
+    document.documentElement.dataset.privacy = privacyMode ? 'true' : 'false';
+  }, [privacyMode]);
+
   const TAB_TITLES: Record<TabId, string> = {
     home: '总览',
     calendar: '日历',
@@ -102,6 +108,16 @@ export default function App() {
           <h1 className="app-large-title">{TAB_TITLES[tab]}</h1>
           <p className="subtitle">{subtitle}</p>
         </div>
+        <button
+          type="button"
+          className={`btn-icon header-privacy-btn ${privacyMode ? 'active' : ''}`}
+          aria-label={privacyMode ? '显示金额' : '隐藏金额（隐私模式）'}
+          aria-pressed={privacyMode}
+          title={privacyMode ? '点击显示金额' : '隐藏金额（隐私模式）'}
+          onClick={() => setPrivacyMode((v) => !v)}
+        >
+          {privacyMode ? '🙈' : '👁️'}
+        </button>
       </header>
 
       {store.storageError && (

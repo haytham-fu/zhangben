@@ -26,19 +26,36 @@ export function PantryPanel({ store }: Props) {
 
   return (
     <>
-      <GlassCard title="冰箱库存">
-        <p className="hint" style={{ marginTop: 0 }}>
-          买菜入库时不计支出；做饭选用食材时才计入。当前库存估值约 {formatRmb(remain)}。
-        </p>
-        <button
-          type="button"
-          className="btn btn-primary btn-block pantry-backfill-cta"
-          onClick={() => setBackfillOpen(true)}
-        >
-          <span aria-hidden>📝</span> 补登食材
-        </button>
+      <GlassCard
+        title="冰箱概览"
+        action={
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => setBackfillOpen(true)}
+          >
+            + 补登食材
+          </button>
+        }
+      >
+        <div className="stat-grid">
+          <div className="stat-pill">
+            <div className="k">库存估值</div>
+            <div className="v">{formatRmb(remain)}</div>
+          </div>
+          <div className="stat-pill">
+            <div className="k">可用食材</div>
+            <div className="v">{available.length} 项</div>
+          </div>
+        </div>
+        <p className="hint section-gap">买菜入库时不计支出；做饭选用食材时自动均摊计入。</p>
+      </GlassCard>
+
+      <GlassCard title="当前可用">
         {available.length === 0 ? (
-          <p className="hint">暂无可用食材。点上方补登：写名称与还能吃几顿（或剩余克/毫升估算），只写冰箱、不记支出。</p>
+          <p className="hint" style={{ marginTop: 0 }}>
+            冰箱空空的。点右上角「+ 补登食材」记录现有食材，不计支出。
+          </p>
         ) : (
           <ul className="pantry-inventory-list">
             {available.map((p) => (
@@ -48,9 +65,8 @@ export function PantryPanel({ store }: Props) {
                 </span>
                 <div className="pantry-inventory-meta">
                   <strong>{p.name}</strong>
-                  <span className="hint">
-                    剩 {p.mealsLeft}/{p.mealsTotal} 顿 · 下次约 {formatRmb(nextPantryMealCost(p))} ·{' '}
-                    {p.boughtDate}
+                  <span className="hint" style={{ margin: 0 }}>
+                    剩 {p.mealsLeft}/{p.mealsTotal} 顿 · 每顿约 {formatRmb(nextPantryMealCost(p))}
                   </span>
                 </div>
                 <button
@@ -67,9 +83,9 @@ export function PantryPanel({ store }: Props) {
           </ul>
         )}
         {depleted.length > 0 && (
-          <>
-            <p className="sheet-section-label section-gap">已用完（最近）</p>
-            <ul className="pantry-inventory-list muted">
+          <details className="pig-history section-gap">
+            <summary className="hint">已用完（{depleted.length} 项）</summary>
+            <ul className="pantry-inventory-list muted" style={{ marginTop: 8 }}>
               {depleted.map((p) => (
                 <li key={p.id} className="pantry-inventory-item">
                   <span className="emoji-bubble" aria-hidden>
@@ -77,7 +93,7 @@ export function PantryPanel({ store }: Props) {
                   </span>
                   <div className="pantry-inventory-meta">
                     <strong>{p.name}</strong>
-                    <span className="hint">已用完 · {p.boughtDate}</span>
+                    <span className="hint" style={{ margin: 0 }}>已用完 · {p.boughtDate}</span>
                   </div>
                   <button
                     type="button"
@@ -89,7 +105,7 @@ export function PantryPanel({ store }: Props) {
                 </li>
               ))}
             </ul>
-          </>
+          </details>
         )}
       </GlassCard>
 

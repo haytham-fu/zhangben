@@ -114,25 +114,28 @@ export function BottomNav({ active, onChange }: Props) {
     const p = phys.current;
     if (!el || !p.initialized) return;
 
-    const minW = Math.max(20, p.baseWidth * 0.72);
+    const minW = Math.max(20, p.baseWidth * 0.78);
     const rawW = p.right - p.left;
-    const w = Math.max(minW, rawW);
+    const w = Math.max(minW, Math.min(p.baseWidth * 1.42, rawW));
     const cx = (p.left + p.right) * 0.5;
-    const drawLeft = cx - w * 0.5;
+    const drawLeft = cx - p.baseWidth * 0.5;
 
-    // Volume-conserving jelly squish: stretches thinner when elongated, pops taller when compressed
-    const stretchRatio = Math.max(0.75, Math.min(1.8, w / Math.max(1, p.baseWidth)));
-    const volumeScaleY = 1 / Math.pow(stretchRatio, 0.34);
+    // 100% GPU compositor-only transform (no per-frame layout width thrashing)
+    const stretchRatio = Math.max(0.78, Math.min(1.42, w / Math.max(1, p.baseWidth)));
+    const volumeScaleY = 1 / Math.pow(stretchRatio, 0.32);
     const finalScaleY = p.swell * volumeScaleY;
-    const finalScaleX = 1 + (p.swell - 1) * 0.45;
+    const finalScaleX = stretchRatio * (1 + (p.swell - 1) * 0.45);
 
     // Subtle specular gloss shift driven by horizontal velocity
     const avgV = (p.leftV + p.rightV) * 0.5;
     const glossShift = Math.max(-18, Math.min(18, avgV * 0.014));
 
     el.style.opacity = '1';
-    el.style.width = `${w.toFixed(2)}px`;
-    el.style.height = `${p.height.toFixed(2)}px`;
+    if (el.dataset.bw !== String(p.baseWidth)) {
+      el.style.width = `${p.baseWidth.toFixed(2)}px`;
+      el.style.height = `${p.height.toFixed(2)}px`;
+      el.dataset.bw = String(p.baseWidth);
+    }
     el.style.transform = `translate3d(${drawLeft.toFixed(2)}px, ${p.top.toFixed(2)}px, 0) scale(${finalScaleX.toFixed(4)}, ${finalScaleY.toFixed(4)})`;
     el.style.setProperty('--gloss-shift', `${glossShift.toFixed(1)}px`);
   }, []);

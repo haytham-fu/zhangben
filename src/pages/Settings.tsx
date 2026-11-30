@@ -732,6 +732,17 @@ export function SettingsPage({ store }: Props) {
                 导入备份 JSON
               </button>
             </div>
+            {settings.monthOpening && settings.monthOpening.ym === currentYm && (
+              <p className="hint section-gap">
+                本月期初汇总（{settings.monthOpening.label ?? settings.monthOpening.ym}）：基础已用 ¥
+                {settings.monthOpening.basicUsed.toFixed(2)}，专项已用 ¥
+                {settings.monthOpening.specialUsed.toFixed(2)}
+                {settings.monthOpening.expenseRmb != null && settings.monthOpening.incomeRmb != null
+                  ? `（支出 ¥${settings.monthOpening.expenseRmb.toFixed(2)} − 收入 ¥${settings.monthOpening.incomeRmb.toFixed(2)}）`
+                  : ''}
+                。
+              </p>
+            )}
             <p className="hint section-gap">
               建议定期保存到手机「文件」；浏览器与主屏幕快捷方式的本地数据互不互通。
             </p>
@@ -780,6 +791,25 @@ export function SettingsPage({ store }: Props) {
                 onChange={(e) => updateSettings({ deviceName: e.target.value })}
               />
             </div>
+            <p className="hint" style={{ marginTop: -6, marginBottom: 8 }}>
+              设备 ID：{(settings.deviceId ?? '').slice(0, 8)}…
+              {linked ? ` · 已关联 ${settings.linkCode}` : ' · 尚未关联'}
+            </p>
+            {(settings.knownDevices ?? []).length > 0 && (
+              <div style={{ marginBottom: 10 }}>
+                <p className="sheet-section-label">已知设备</p>
+                <ul className="tx-list" style={{ gap: 4 }}>
+                  {(settings.knownDevices ?? []).map((d) => (
+                    <li key={d.id} className="hint" style={{ margin: 0 }}>
+                      {d.name}
+                      {d.id === settings.deviceId ? '（本机）' : ''}
+                      {' · '}
+                      {d.lastSyncAt ? d.lastSyncAt.slice(0, 16).replace('T', ' ') : ''}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <div className="row-2">
               <button
                 type="button"
