@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { v4 as uuid } from 'uuid';
 import { AmountInput } from '../components/AmountInput';
-import { GlassCard } from '../components/GlassCard';
 import type { Store } from '../hooks/useStore';
 import type { BgMotion, ThemePalette } from '../types';
+import { formatRmb } from '../utils/currency';
 import { DEFAULT_SETTINGS } from '../utils/defaults';
 import { downloadBlob, renderLedgerInfographic } from '../utils/exportInfographic';
 import {
@@ -24,6 +24,8 @@ import {
   type SyncImportMode,
 } from '../utils/sync';
 import {
+  formatActiveDays,
+  getMonthVacationSummary,
   mergeVacationPeriods,
   parseIcsVacationEvents,
   type ParsedIcsVacationEvent,
@@ -32,6 +34,16 @@ import {
 interface Props {
   store: Store;
 }
+
+const PALETTE_META: readonly [ThemePalette, string, string, string][] = [
+  ['sky', '晴空', '#93c5fd', '#dbeafe'],
+  ['mist', '薄雾', '#c7d2fe', '#e0e7ff'],
+  ['sand', '暖沙', '#e8d4a8', '#f5f0e8'],
+  ['sage', '鼠尾草', '#a7c4b5', '#e8f0ec'],
+  ['lilac', '丁香', '#c4b5fd', '#ede9fe'],
+];
+
+type OpenPanel = 'plan' | 'appearance' | 'sync' | 'backup' | 'profile' | null;
 
 export function SettingsPage({ store }: Props) {
   const {
@@ -48,7 +60,8 @@ export function SettingsPage({ store }: Props) {
   const profileFileRef = useRef<HTMLInputElement>(null);
   const syncFileRef = useRef<HTMLInputElement>(null);
   const icsFileRef = useRef<HTMLInputElement>(null);
-  const [planOpen, setPlanOpen] = useState(false);
+
+  const [openPanel, setOpenPanel] = useState<OpenPanel>(null);
   const [jpgBusy, setJpgBusy] = useState(false);
   const [profileUrl, setProfileUrl] = useState('');
   const [profilePaste, setProfilePaste] = useState('');
@@ -60,9 +73,11 @@ export function SettingsPage({ store }: Props) {
   const [syncUrlDraft, setSyncUrlDraft] = useState(settings.lastSyncUrl ?? '');
   const [importMode, setImportMode] = useState<SyncImportMode>('merge');
   const [pendingPair, setPendingPair] = useState<string | null>(null);
-  const [vacLabel, setVacLabel] = useState('');
+
+  // Ultra-simple vacation state: pick leave + return dates -> auto-saves immediately
   const [vacLeave, setVacLeave] = useState('');
   const [vacReturn, setVacReturn] = useState('');
+  const [addingVac, setAddingVac] = useState(false);
   const [vacMsg, setVacMsg] = useState('');
   const [icsCandidates, setIcsCandidates] = useState<ParsedIcsVacationEvent[]>([]);
   const [icsSelected, setIcsSelected] = useState<Record<string, boolean>>({});
@@ -70,12 +85,15 @@ export function SettingsPage({ store }: Props) {
   const dp = settings.dailyPlan;
   const planOn = settings.dailyPlanCompareEnabled === true;
   const linked = Boolean(settings.linkCode);
+  const vacationPeriods = settings.vacationPeriods ?? [];
+
+  const togglePanel = (key: Exclude<OpenPanel, null>) =>
+    setOpenPanel((cur) => (cur === key ? null : key));
 
   useEffect(() => {
     setSyncUrlDraft(settings.lastSyncUrl ?? '');
   }, [settings.lastSyncUrl]);
 
-  // Deep link ?pair=CODE → prompt import (App may stash in sessionStorage)
   useEffect(() => {
     let code = consumePairCodeFromLocation();
     if (!code) {
@@ -90,11 +108,112 @@ export function SettingsPage({ store }: Props) {
     if (normalized) {
       setPendingPair(normalized);
       setPairInput(normalized);
+      setOpenPanel('sync');
       setSyncMsg(
-        `收到关联码 ${normalized}：请导入对方发来的同步文件，或填写同步链接后「立即同步」。`,
+        `收到关联码 ${normalized}：请导入同步文件，或填写同步链接后点击「立即同步」。`,
       );
     }
   }, []);
+
+  function autoLabelForRange(leaveDate: string, returnDate: string): string {
+    const [, lm, ld] = leaveDate.split('-').map(Number);
+    const [, rm, rd] = returnDate.split('-').map(Number);
+    return `${lm}/${ld}–${rm}/${rd} 离港`;
+  }
+
+  function affectedMonthsForRange(leaveDate: string, returnDate: string): string[] {
+    const months: string[] = [];
+    let [y, m] = leaveDate.slice(0, 7).split('-').map(Number);
+    const [ey, em] = returnDate.slice(0, 7).split('-').map(Number);
+    while ((y < ey || (y === ey && m <= em)) && months.length < 6) {
+      months.push(`${y}-${String(m).padStart(2, '0')}`);
+      m += 1;
+      if (m > 12) {
+        m = 1;
+        y += 1;
+      }
+    }
+    return months;
+  }
+
+  function commitNewVacationRange(rawLeave: string, rawReturn: string) {
+    if (!rawLeave || !rawReturn) return;
+    const leaveDate = rawLeave <= rawReturn ? rawLeave : rawReturn;
+    const returnDate = rawLeave <= rawReturn ? rawReturn : rawLeave;
+    const next = mergeVacationPeriods(vacationPeriods, [
+      {
+        id: uuid(),
+        label: autoLabelForRange(leaveDate, returnDate),
+        leaveDate,
+        returnDate,
+      },
+    ]);
+    updateSettings({ vacationPeriods: next });
+    setVacLeave('');
+    setVacReturn('');
+    setAddingVac(false);
+    setVacMsg('已自动生效：预算、日历与放假结算已同步更新');
+  }
+
+  function handleDraftDateChange(field: 'leave' | 'return', value: string) {
+    const nextLeave = field === 'leave' ? value : vacLeave;
+    const nextReturn = field === 'return' ? value : vacReturn;
+    if (field === 'leave') setVacLeave(value);
+    else setVacReturn(value);
+    if (nextLeave && nextReturn) {
+      commitNewVacationRange(nextLeave, nextReturn);
+    }
+  }
+
+  function updateExistingVacation(id: string, field: 'leave' | 'return', value: string) {
+    if (!value) return;
+    const next = vacationPeriods
+      .map((p) => {
+        if (p.id !== id) return p;
+        const rawLeave = field === 'leave' ? value : p.leaveDate;
+        const rawReturn = field === 'return' ? value : p.returnDate;
+        const leaveDate = rawLeave <= rawReturn ? rawLeave : rawReturn;
+        const returnDate = rawLeave <= rawReturn ? rawReturn : rawLeave;
+        const isAutoLabel = /^\d+\/\d+–\d+\/\d+\s离港$/.test(p.label) || p.label === '寒暑假离港';
+        return {
+          ...p,
+          label: isAutoLabel ? autoLabelForRange(leaveDate, returnDate) : p.label,
+          leaveDate,
+          returnDate,
+        };
+      })
+      .sort((a, b) => a.leaveDate.localeCompare(b.leaveDate) || a.returnDate.localeCompare(b.returnDate));
+    updateSettings({ vacationPeriods: next });
+    setVacMsg('已自动更新日期与对应月份预算');
+  }
+
+  function confirmIcsImport() {
+    const picked = icsCandidates.filter((ev) => icsSelected[ev.uid]);
+    if (picked.length === 0) {
+      setVacMsg('请至少勾选一条日程');
+      return;
+    }
+    const next = mergeVacationPeriods(
+      vacationPeriods,
+      picked.map((ev) => ({
+        id: uuid(),
+        label: ev.label,
+        leaveDate: ev.leaveDate,
+        returnDate: ev.returnDate,
+      })),
+    );
+    updateSettings({ vacationPeriods: next });
+    setIcsCandidates([]);
+    setIcsSelected({});
+    setVacMsg(`已导入 ${picked.length} 段假期并自动生效`);
+  }
+
+  function removeVacation(id: string) {
+    updateSettings({
+      vacationPeriods: vacationPeriods.filter((p) => p.id !== id),
+    });
+    setVacMsg('已删除，对应月份已恢复正常预算');
+  }
 
   function downloadSyncFile() {
     const json = buildSyncPackJson(state);
@@ -130,7 +249,6 @@ export function SettingsPage({ store }: Props) {
         ...(settings.knownDevices ?? []).filter((d) => d.id !== settings.deviceId),
       ],
     });
-    // Export after state flush: use next tick with patched settings
     setTimeout(() => {
       const nextState = {
         ...state,
@@ -149,15 +267,14 @@ export function SettingsPage({ store }: Props) {
     void copyText(link).then((ok) => {
       setSyncMsg(
         ok
-          ? `已生成关联码 ${code}，同步文件已下载；配对链接已复制。用隔空投送/网盘发给另一台设备，在那边导入同一文件即可关联。`
-          : `已生成关联码 ${code}，同步文件已下载。配对链接：${link}`,
+          ? `已生成关联码 ${code}，同步文件已下载，配对链接已复制。`
+          : `已生成关联码 ${code}，同步文件已下载。`,
       );
     });
   }
 
   async function applyParsed(text: string, mode: SyncImportMode, sourceLabel: string) {
     const parsed = parseSyncPack(text);
-    // If user typed a pair code, require match when pack has a code
     const want = normalizeLinkCode(pairInput) || pendingPair;
     if (want && parsed.linkCode && parsed.linkCode !== want) {
       throw new Error(`同步文件关联码为 ${parsed.linkCode}，与输入的 ${want} 不一致`);
@@ -205,270 +322,221 @@ export function SettingsPage({ store }: Props) {
     }
   }
 
-
-  const vacationPeriods = settings.vacationPeriods ?? [];
-
-  function addManualVacation() {
-    if (!vacLeave || !vacReturn) {
-      setVacMsg('请先选择离开香港和返回香港的日期');
-      return;
-    }
-    const leaveDate = vacLeave <= vacReturn ? vacLeave : vacReturn;
-    const returnDate = vacLeave <= vacReturn ? vacReturn : vacLeave;
-    const next = mergeVacationPeriods(vacationPeriods, [
-      {
-        id: uuid(),
-        label: vacLabel.trim() || '寒暑假离港',
-        leaveDate,
-        returnDate,
-      },
-    ]);
-    updateSettings({ vacationPeriods: next });
-    setVacLabel('');
-    setVacLeave('');
-    setVacReturn('');
-    setVacMsg(`已添加：${leaveDate} → ${returnDate}`);
-  }
-
-  function confirmIcsImport() {
-    const picked = icsCandidates.filter((ev) => icsSelected[ev.uid]);
-    if (picked.length === 0) {
-      setVacMsg('请至少勾选一条假期日程');
-      return;
-    }
-    const next = mergeVacationPeriods(
-      vacationPeriods,
-      picked.map((ev) => ({
-        id: uuid(),
-        label: ev.label,
-        leaveDate: ev.leaveDate,
-        returnDate: ev.returnDate,
-      })),
-    );
-    updateSettings({ vacationPeriods: next });
-    setIcsCandidates([]);
-    setIcsSelected({});
-    setVacMsg(`已导入 ${picked.length} 段假期`);
-  }
-
-  function removeVacation(id: string) {
-    updateSettings({
-      vacationPeriods: vacationPeriods.filter((p) => p.id !== id),
-    });
-  }
+  const showNewVacationPickers = vacationPeriods.length === 0 || addingVac;
+  const currentPaletteName =
+    PALETTE_META.find(([id]) => id === (settings.themePalette ?? 'sky'))?.[1] ?? '晴空';
+  const currentMotionName = (settings.bgMotion ?? 'dynamic') === 'dynamic' ? '动态' : '静态';
 
   return (
-    <>
-      <GlassCard title="计划对照">
-        <div className="toggle-row">
+    <div className="ios-settings">
+      {/* Section 1: 离港放假暂停（选日期自动生效） */}
+      <p className="ios-section-label">离港放假暂停</p>
+      <section className="glass ios-group-card">
+        <div className="ios-card-head">
           <div>
-            <div style={{ fontSize: '0.9rem', fontWeight: 650 }}>计划生活费每天支出对照</div>
-            <p className="hint" style={{ margin: '4px 0 0' }}>
-              开启：日计划余缺、日历对照、节奏建议；关闭：简单记账汇总
+            <div className="ios-card-title">寒暑假 / 离港时间</div>
+            <p className="hint" style={{ margin: '2px 0 0' }}>
+              选好离港与返港日期即自动生效（当日减半，中间暂停，预算按天折算）
             </p>
+          </div>
+          {vacationPeriods.length > 0 && (
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => setAddingVac((v) => !v)}
+            >
+              {addingVac ? '收起' : '+ 新增'}
+            </button>
+          )}
+        </div>
+
+        {vacationPeriods.length > 0 && (
+          <ul className="vacation-list">
+            {vacationPeriods.map((p) => {
+              const months = affectedMonthsForRange(p.leaveDate, p.returnDate);
+              return (
+                <li key={p.id} className="vacation-period-card">
+                  <div className="vacation-period-head">
+                    <strong>{p.label}</strong>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => removeVacation(p.id)}
+                    >
+                      删除
+                    </button>
+                  </div>
+                  <div className="row-2">
+                    <div className="field" style={{ marginBottom: 4 }}>
+                      <label>离开香港</label>
+                      <input
+                        type="date"
+                        value={p.leaveDate}
+                        onChange={(e) => updateExistingVacation(p.id, 'leave', e.target.value)}
+                      />
+                    </div>
+                    <div className="field" style={{ marginBottom: 4 }}>
+                      <label>返回香港</label>
+                      <input
+                        type="date"
+                        value={p.returnDate}
+                        onChange={(e) => updateExistingVacation(p.id, 'return', e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <ul className="vacation-impact-list">
+                    {months.map((ym) => {
+                      const s = getMonthVacationSummary(ym, settings);
+                      return (
+                        <li key={ym}>
+                          <span>{ym}</span>
+                          <span>
+                            在校 {formatActiveDays(s.activeDays)}/{s.totalDays} 天 · 预算 {formatRmb(s.totalBudget)}
+                          </span>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+
+        {showNewVacationPickers && (
+          <div className={vacationPeriods.length > 0 ? 'section-gap' : 'section-gap'}>
+            <div className="row-2">
+              <div className="field" style={{ marginBottom: 4 }}>
+                <label>离开香港</label>
+                <input
+                  type="date"
+                  value={vacLeave}
+                  onChange={(e) => handleDraftDateChange('leave', e.target.value)}
+                />
+              </div>
+              <div className="field" style={{ marginBottom: 4 }}>
+                <label>返回香港</label>
+                <input
+                  type="date"
+                  value={vacReturn}
+                  onChange={(e) => handleDraftDateChange('return', e.target.value)}
+                />
+              </div>
+            </div>
+            {vacLeave && !vacReturn && (
+              <p className="hint" style={{ marginTop: 2 }}>再选返回香港日期，立即自动生效</p>
+            )}
+            {!vacLeave && vacReturn && (
+              <p className="hint" style={{ marginTop: 2 }}>再选离开香港日期，立即自动生效</p>
+            )}
+          </div>
+        )}
+
+        {vacMsg && <p className="hint section-gap" style={{ color: 'var(--blue-700)', fontWeight: 600 }}>{vacMsg}</p>}
+
+        <details className="pig-history section-gap">
+          <summary className="hint">从苹果日历 (.ics) 批量导入</summary>
+          <button
+            type="button"
+            className="btn btn-secondary btn-block section-gap"
+            onClick={() => icsFileRef.current?.click()}
+          >
+            选择 .ics 日历文件
+          </button>
+          <input
+            ref={icsFileRef}
+            type="file"
+            accept=".ics,text/calendar"
+            hidden
+            onChange={async (e) => {
+              const file = e.target.files?.[0];
+              if (!file) return;
+              setVacMsg('');
+              try {
+                const parsed = parseIcsVacationEvents(await file.text());
+                if (parsed.length === 0) {
+                  setVacMsg('未在日历文件中找到有效日程');
+                  setIcsCandidates([]);
+                } else {
+                  setIcsCandidates(parsed);
+                  const initSel: Record<string, boolean> = {};
+                  for (const ev of parsed) initSel[ev.uid] = ev.suggested;
+                  setIcsSelected(initSel);
+                  setVacMsg(`已解析 ${parsed.length} 条日程，确认勾选后导入`);
+                }
+              } catch {
+                setVacMsg('读取 .ics 失败，请重新导出后再试');
+              }
+              e.target.value = '';
+            }}
+          />
+          {icsCandidates.length > 0 && (
+            <div className="ics-preview-box">
+              <ul className="ics-preview-list">
+                {icsCandidates.map((ev) => (
+                  <li key={ev.uid} className="ics-preview-item">
+                    <label className="ics-preview-label">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(icsSelected[ev.uid])}
+                        onChange={(e) =>
+                          setIcsSelected((prev) => ({ ...prev, [ev.uid]: e.target.checked }))
+                        }
+                      />
+                      <div>
+                        <strong>{ev.label}</strong>
+                        <span className="hint" style={{ margin: 0 }}>
+                          {ev.leaveDate} → {ev.returnDate}（{ev.durationDays} 天）
+                        </span>
+                      </div>
+                    </label>
+                  </li>
+                ))}
+              </ul>
+              <div className="row-2">
+                <button type="button" className="btn btn-primary btn-sm" onClick={confirmIcsImport}>
+                  确认导入
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => {
+                    setIcsCandidates([]);
+                    setIcsSelected({});
+                  }}
+                >
+                  取消
+                </button>
+              </div>
+            </div>
+          )}
+        </details>
+      </section>
+
+      {/* Section 2: 记账与外观（苹果分组列表） */}
+      <p className="ios-section-label">记账与外观</p>
+      <section className="glass ios-group">
+        <div className="ios-row">
+          <div className="ios-row-text">
+            <span className="ios-row-title">每日计划对照</span>
+            <span className="ios-row-sub">开启日历余缺与节奏建议</span>
           </div>
           <button
             type="button"
             className={`toggle ${planOn ? 'on' : ''}`}
-            aria-label="计划生活费每天支出对照"
+            aria-label="每日计划对照"
             onClick={() => updateSettings({ dailyPlanCompareEnabled: !planOn })}
           />
         </div>
-      </GlassCard>
 
-      <GlassCard title="寒暑假 / 离港暂停">
-        <p className="hint" style={{ marginTop: 0 }}>
-          导入苹果日历（.ics）或手动添加寒暑假离港日期：离港/返港当天基础计划减半（÷2），中间整天暂停记账与定时支出，当月预算按在校天数同比例折算，并在放假开始时自动将结余存入小钱猪。
-        </p>
-
-        <button
-          type="button"
-          className="btn btn-primary btn-block section-gap"
-          onClick={() => icsFileRef.current?.click()}
-        >
-          导入苹果日历 (.ics)
-        </button>
-        <input
-          ref={icsFileRef}
-          type="file"
-          accept=".ics,text/calendar"
-          hidden
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            setVacMsg('');
-            try {
-              const parsed = parseIcsVacationEvents(await file.text());
-              if (parsed.length === 0) {
-                setVacMsg('未在日历文件中找到有效日程，请检查导出文件');
-                setIcsCandidates([]);
-              } else {
-                setIcsCandidates(parsed);
-                const initSel: Record<string, boolean> = {};
-                for (const ev of parsed) initSel[ev.uid] = ev.suggested;
-                setIcsSelected(initSel);
-                setVacMsg(`已解析 ${parsed.length} 条日程，已默认勾选寒暑假/多日假期，确认后导入：`);
-              }
-            } catch {
-              setVacMsg('读取日历文件失败，请重新导出 .ics 后再试');
-            }
-            e.target.value = '';
-          }}
-        />
-
-        {icsCandidates.length > 0 && (
-          <div className="ics-preview-box">
-            <p className="sheet-section-label">勾选要作为离港假期的日程</p>
-            <ul className="ics-preview-list">
-              {icsCandidates.map((ev) => (
-                <li key={ev.uid} className="ics-preview-item">
-                  <label className="ics-preview-label">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(icsSelected[ev.uid])}
-                      onChange={(e) =>
-                        setIcsSelected((prev) => ({ ...prev, [ev.uid]: e.target.checked }))
-                      }
-                    />
-                    <div>
-                      <strong>{ev.label}</strong>
-                      <span className="hint" style={{ margin: 0 }}>
-                        {ev.leaveDate} → {ev.returnDate}（共 {ev.durationDays} 天）
-                      </span>
-                    </div>
-                  </label>
-                </li>
-              ))}
-            </ul>
-            <div className="row-2">
-              <button type="button" className="btn btn-primary btn-sm" onClick={confirmIcsImport}>
-                确认导入所选
-              </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => {
-                  setIcsCandidates([]);
-                  setIcsSelected({});
-                }}
-              >
-                取消
-              </button>
-            </div>
-          </div>
-        )}
-
-        <p className="sheet-section-label section-gap">手动添加离港假期</p>
-        <div className="field">
-          <label>假期名称（可选）</label>
-          <input
-            type="text"
-            placeholder="例如 2026寒假"
-            value={vacLabel}
-            onChange={(e) => setVacLabel(e.target.value)}
-          />
-        </div>
-        <div className="row-2">
-          <div className="field">
-            <label>离开香港日期</label>
-            <input type="date" value={vacLeave} onChange={(e) => setVacLeave(e.target.value)} />
-          </div>
-          <div className="field">
-            <label>返回香港日期</label>
-            <input type="date" value={vacReturn} onChange={(e) => setVacReturn(e.target.value)} />
-          </div>
-        </div>
-        <button type="button" className="btn btn-secondary btn-block" onClick={addManualVacation}>
-          添加假期时段
-        </button>
-
-        {vacMsg && <p className="hint section-gap">{vacMsg}</p>}
-
-        {vacationPeriods.length > 0 && (
-          <div className="section-gap">
-            <p className="sheet-section-label">已生效的假期时段</p>
-            <ul className="vacation-list">
-              {vacationPeriods.map((p) => (
-                <li key={p.id} className="vacation-item">
-                  <div className="vacation-item-body">
-                    <strong>{p.label}</strong>
-                    <span className="hint" style={{ margin: 0 }}>
-                      {p.leaveDate} 离港 → {p.returnDate} 返港
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    onClick={() => removeVacation(p.id)}
-                  >
-                    删除
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </GlassCard>
-
-      <GlassCard title="外观">
-        <p className="sheet-section-label">背景</p>
-        <div className="chip-row" style={{ marginBottom: 12 }}>
-          {(
-            [
-              ['static', '静态'],
-              ['dynamic', '动态'],
-            ] as const
-          ).map(([k, label]) => (
-            <button
-              key={k}
-              type="button"
-              className={`chip ${(settings.bgMotion ?? 'dynamic') === k ? 'active' : ''}`}
-              onClick={() => updateSettings({ bgMotion: k as BgMotion })}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-        <p className="hint" style={{ marginTop: -4, marginBottom: 12 }}>
-          动态为柔和流动渐变；系统开启「减少动态效果」时自动回退为静态
-        </p>
-
-        <p className="sheet-section-label">配色</p>
-        <div className="palette-row" style={{ marginBottom: 14 }}>
-          {(
-            [
-              ['sky', '晴空', '#93c5fd', '#dbeafe'],
-              ['mist', '薄雾', '#c7d2fe', '#e0e7ff'],
-              ['sand', '暖沙', '#e8d4a8', '#f5f0e8'],
-              ['sage', '鼠尾草', '#a7c4b5', '#e8f0ec'],
-              ['lilac', '丁香', '#c4b5fd', '#ede9fe'],
-            ] as const
-          ).map(([id, label, a, b]) => (
-            <button
-              key={id}
-              type="button"
-              className={`palette-swatch ${(settings.themePalette ?? 'sky') === id ? 'active' : ''}`}
-              aria-label={label}
-              title={label}
-              onClick={() => updateSettings({ themePalette: id as ThemePalette })}
-              style={{ background: `linear-gradient(145deg, ${a}, ${b})` }}
-            >
-              <span>{label}</span>
-            </button>
-          ))}
-        </div>
-
-        <div className="toggle-row">
-          <div>
-            <div style={{ fontSize: '0.9rem', fontWeight: 650 }}>显示本月预算进度</div>
-            <p className="hint" style={{ margin: '4px 0 0' }}>
-              总览「本月预算」顶部显示合计进度条与已用/剩余；关闭后仅保留下方分项进度
-            </p>
+        <div className="ios-row">
+          <div className="ios-row-text">
+            <span className="ios-row-title">总览显示本月进度条</span>
           </div>
           <button
             type="button"
             className={`toggle ${settings.showMonthlyBudgetProgress !== false ? 'on' : ''}`}
-            aria-label="显示本月预算进度"
+            aria-label="总览显示本月进度条"
             onClick={() =>
               updateSettings({
                 showMonthlyBudgetProgress: !(settings.showMonthlyBudgetProgress !== false),
@@ -476,492 +544,502 @@ export function SettingsPage({ store }: Props) {
             }
           />
         </div>
-      </GlassCard>
 
-      <GlassCard title="预算与汇率">
-        <p className="hint" style={{ margin: 0 }}>
-          月预算概览、汇率模式与偏好币种已移至「记账」页顶部，便于记账时直接调整。日计划等仍在下方配置。
-        </p>
-      </GlassCard>
-
-      {planOn && (
-      <GlassCard
-        title="预算计划配置"
-        action={
-          <button type="button" className="btn btn-sm btn-secondary" onClick={() => setPlanOpen((v) => !v)}>
-            {planOpen ? '收起' : '编辑日计划'}
-          </button>
-        }
-      >
-        <p className="hint" style={{ marginTop: 0 }}>
-          「记账」页顶部的基础/专项月预算与下方每日额度将用于总览、日历余缺与节奏建议。
-        </p>
-        {!planOpen ? (
-          <p className="hint" style={{ margin: 0 }}>
-            一/三 {dp.mon} · 二 {dp.tue} · 四/五 {dp.thu} · 六玩 {dp.satPlay} / 不玩 {dp.satStay} · 日{' '}
-            {dp.sun}
-          </p>
-        ) : (
+        {planOn && (
           <>
-            <div className="row-2">
-              <div className="field">
-                <label>周一</label>
-                <AmountInput
-                  value={dp.mon}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, mon: n } })}
-                />
+            <button
+              type="button"
+              className="ios-row ios-row-btn"
+              aria-expanded={openPanel === 'plan'}
+              onClick={() => togglePanel('plan')}
+            >
+              <div className="ios-row-text">
+                <span className="ios-row-title">每日计划额度</span>
               </div>
-              <div className="field">
-                <label>周二</label>
-                <AmountInput
-                  value={dp.tue}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, tue: n } })}
-                />
+              <span className="ios-row-value">
+                平日 {dp.mon}/{dp.tue} · 周末 {dp.satStay}/{dp.sun}
+              </span>
+              <span className={`ios-row-chevron ${openPanel === 'plan' ? 'open' : ''}`}>›</span>
+            </button>
+            {openPanel === 'plan' && (
+              <div className="ios-row-panel">
+                <div className="row-2">
+                  <div className="field">
+                    <label>周一</label>
+                    <AmountInput value={dp.mon} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, mon: n } })} />
+                  </div>
+                  <div className="field">
+                    <label>周二</label>
+                    <AmountInput value={dp.tue} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, tue: n } })} />
+                  </div>
+                </div>
+                <div className="row-2">
+                  <div className="field">
+                    <label>周三</label>
+                    <AmountInput value={dp.wed} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, wed: n } })} />
+                  </div>
+                  <div className="field">
+                    <label>周四</label>
+                    <AmountInput value={dp.thu} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, thu: n } })} />
+                  </div>
+                </div>
+                <div className="row-2">
+                  <div className="field">
+                    <label>周五</label>
+                    <AmountInput value={dp.fri} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, fri: n } })} />
+                  </div>
+                  <div className="field">
+                    <label>周日</label>
+                    <AmountInput value={dp.sun} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, sun: n } })} />
+                  </div>
+                </div>
+                <div className="row-2">
+                  <div className="field">
+                    <label>周六·出去玩</label>
+                    <AmountInput value={dp.satPlay} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, satPlay: n } })} />
+                  </div>
+                  <div className="field">
+                    <label>周六·不玩</label>
+                    <AmountInput value={dp.satStay} onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, satStay: n } })} />
+                  </div>
+                </div>
+                <div className="field">
+                  <label>默认周六模式</label>
+                  <div className="chip-row">
+                    <button
+                      type="button"
+                      className={`chip ${settings.defaultSatMode === 'play' ? 'active' : ''}`}
+                      onClick={() => updateSettings({ defaultSatMode: 'play' })}
+                    >
+                      出去玩
+                    </button>
+                    <button
+                      type="button"
+                      className={`chip ${settings.defaultSatMode === 'stay' ? 'active' : ''}`}
+                      onClick={() => updateSettings({ defaultSatMode: 'stay' })}
+                    >
+                      不玩
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => updateSettings({ dailyPlan: { ...DEFAULT_SETTINGS.dailyPlan } })}
+                >
+                  恢复默认日计划
+                </button>
               </div>
+            )}
+          </>
+        )}
+
+        <button
+          type="button"
+          className="ios-row ios-row-btn"
+          aria-expanded={openPanel === 'appearance'}
+          onClick={() => togglePanel('appearance')}
+        >
+          <div className="ios-row-text">
+            <span className="ios-row-title">外观与主题配色</span>
+          </div>
+          <span className="ios-row-value">
+            {currentPaletteName} · {currentMotionName}
+          </span>
+          <span className={`ios-row-chevron ${openPanel === 'appearance' ? 'open' : ''}`}>›</span>
+        </button>
+        {openPanel === 'appearance' && (
+          <div className="ios-row-panel">
+            <p className="sheet-section-label">背景动态</p>
+            <div className="chip-row" style={{ marginBottom: 12 }}>
+              {([['static', '静态'], ['dynamic', '动态']] as const).map(([k, label]) => (
+                <button
+                  key={k}
+                  type="button"
+                  className={`chip ${(settings.bgMotion ?? 'dynamic') === k ? 'active' : ''}`}
+                  onClick={() => updateSettings({ bgMotion: k as BgMotion })}
+                >
+                  {label}
+                </button>
+              ))}
             </div>
-            <div className="row-2">
-              <div className="field">
-                <label>周三</label>
-                <AmountInput
-                  value={dp.wed}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, wed: n } })}
-                />
-              </div>
-              <div className="field">
-                <label>周四</label>
-                <AmountInput
-                  value={dp.thu}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, thu: n } })}
-                />
-              </div>
+            <p className="sheet-section-label">配色</p>
+            <div className="palette-row">
+              {PALETTE_META.map(([id, label, a, b]) => (
+                <button
+                  key={id}
+                  type="button"
+                  className={`palette-swatch ${(settings.themePalette ?? 'sky') === id ? 'active' : ''}`}
+                  aria-label={label}
+                  title={label}
+                  onClick={() => updateSettings({ themePalette: id })}
+                  style={{ background: `linear-gradient(145deg, ${a}, ${b})` }}
+                >
+                  <span>{label}</span>
+                </button>
+              ))}
             </div>
-            <div className="row-2">
-              <div className="field">
-                <label>周五</label>
-                <AmountInput
-                  value={dp.fri}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, fri: n } })}
-                />
-              </div>
-              <div className="field">
-                <label>周日</label>
-                <AmountInput
-                  value={dp.sun}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, sun: n } })}
-                />
-              </div>
+          </div>
+        )}
+      </section>
+
+      {/* Section 3: 数据与同步 */}
+      <p className="ios-section-label">数据与同步</p>
+      <section className="glass ios-group">
+        <button
+          type="button"
+          className="ios-row ios-row-btn"
+          aria-expanded={openPanel === 'backup'}
+          onClick={() => togglePanel('backup')}
+        >
+          <div className="ios-row-text">
+            <span className="ios-row-title">备份与导出</span>
+            <span className="ios-row-sub">JSON 备份、本月速览长图</span>
+          </div>
+          <span className={`ios-row-chevron ${openPanel === 'backup' ? 'open' : ''}`}>›</span>
+        </button>
+        {openPanel === 'backup' && (
+          <div className="ios-row-panel">
+            <button
+              type="button"
+              className="btn btn-primary btn-block"
+              disabled={jpgBusy}
+              onClick={() => void exportJpg()}
+            >
+              {jpgBusy ? '生成中…' : '导出本月速览 JPG'}
+            </button>
+            <div className="row-2 section-gap">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => {
+                  const blob = new Blob([exportJson(state)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob);
+                  const a = document.createElement('a');
+                  a.href = url;
+                  a.download = `zhangben-backup-${currentYm}.json`;
+                  a.click();
+                  URL.revokeObjectURL(url);
+                }}
+              >
+                导出备份 JSON
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => fileRef.current?.click()}
+              >
+                导入备份 JSON
+              </button>
             </div>
-            <div className="row-2">
-              <div className="field">
-                <label>周六·出去玩</label>
-                <AmountInput
-                  value={dp.satPlay}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, satPlay: n } })}
-                />
-              </div>
-              <div className="field">
-                <label>周六·不玩</label>
-                <AmountInput
-                  value={dp.satStay}
-                  onValueChange={(n) => updateSettings({ dailyPlan: { ...dp, satStay: n } })}
-                />
-              </div>
-            </div>
+            <p className="hint section-gap">
+              建议定期保存到手机「文件」；浏览器与主屏幕快捷方式的本地数据互不互通。
+            </p>
+            <input
+              ref={fileRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                try {
+                  const text = await file.text();
+                  replaceState(importJson(text));
+                  alert('导入成功');
+                } catch {
+                  alert('导入失败，请检查文件');
+                }
+                e.target.value = '';
+              }}
+            />
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="ios-row ios-row-btn"
+          aria-expanded={openPanel === 'sync'}
+          onClick={() => togglePanel('sync')}
+        >
+          <div className="ios-row-text">
+            <span className="ios-row-title">跨设备同步</span>
+          </div>
+          <span className="ios-row-value">{linked ? `已关联 ${settings.linkCode}` : '未关联'}</span>
+          <span className={`ios-row-chevron ${openPanel === 'sync' ? 'open' : ''}`}>›</span>
+        </button>
+        {openPanel === 'sync' && (
+          <div className="ios-row-panel">
             <div className="field">
-              <label>默认周六模式</label>
-              <div className="chip-row">
-                <button
-                  type="button"
-                  className={`chip ${settings.defaultSatMode === 'play' ? 'active' : ''}`}
-                  onClick={() => updateSettings({ defaultSatMode: 'play' })}
-                >
-                  出去玩
-                </button>
-                <button
-                  type="button"
-                  className={`chip ${settings.defaultSatMode === 'stay' ? 'active' : ''}`}
-                  onClick={() => updateSettings({ defaultSatMode: 'stay' })}
-                >
-                  不玩
-                </button>
-              </div>
+              <label>本机名称</label>
+              <input
+                type="text"
+                value={settings.deviceName ?? ''}
+                maxLength={32}
+                placeholder="例如：我的 iPhone"
+                onChange={(e) => updateSettings({ deviceName: e.target.value })}
+              />
+            </div>
+            <div className="row-2">
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={syncBusy}
+                onClick={handleGeneratePair}
+              >
+                生成关联包
+              </button>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={syncBusy}
+                onClick={() => {
+                  downloadSyncFile();
+                  setSyncMsg(`已导出 ${syncExportFilename(settings.linkCode)}`);
+                }}
+              >
+                导出同步包
+              </button>
+            </div>
+            {linked && (
+              <button
+                type="button"
+                className="btn btn-ghost btn-block section-gap"
+                onClick={() => {
+                  const link = pairDeepLink(settings.linkCode!);
+                  void copyText(link).then((ok) =>
+                    setSyncMsg(ok ? '配对链接已复制' : `配对链接：${link}`),
+                  );
+                }}
+              >
+                复制配对链接
+              </button>
+            )}
+            <div className="field section-gap">
+              <label>关联码（可选）</label>
+              <input
+                type="text"
+                value={pairInput}
+                placeholder="对方的 6 位关联码"
+                onChange={(e) => setPairInput(e.target.value.toUpperCase())}
+                autoCapitalize="characters"
+              />
+            </div>
+            <div className="chip-row" style={{ marginBottom: 10 }}>
+              <button
+                type="button"
+                className={`chip chip-sm ${importMode === 'merge' ? 'active' : ''}`}
+                onClick={() => setImportMode('merge')}
+              >
+                合并（推荐）
+              </button>
+              <button
+                type="button"
+                className={`chip chip-sm ${importMode === 'replace' ? 'active' : ''}`}
+                onClick={() => setImportMode('replace')}
+              >
+                整包替换
+              </button>
             </div>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => updateSettings({ dailyPlan: { ...DEFAULT_SETTINGS.dailyPlan } })}
+              className="btn btn-secondary btn-block"
+              disabled={syncBusy}
+              onClick={() => syncFileRef.current?.click()}
             >
-              恢复默认日计划
+              选择同步文件导入
             </button>
-          </>
-        )}
-      </GlassCard>
-      )}
-
-
-
-      <GlassCard title="导入个人计划配置">
-        <p className="hint" style={{ marginTop: 0 }}>
-          公网默认为通用账本。若你有独立托管的计划 JSON（预算 / 日计划 / 期初汇总等，可含流水），可在此导入；按 id 合并流水（跳过已有），不会覆盖已记账。
-        </p>
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          disabled={profileBusy}
-          onClick={() => profileFileRef.current?.click()}
-        >
-          从文件导入计划配置
-        </button>
-        <input
-          ref={profileFileRef}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            setProfileBusy(true);
-            setProfileMsg('');
-            try {
-              const pack = parseProfilePack(await file.text());
-              const added = applyProfilePack(pack);
-              const label = safeProfileLabel(pack.label || pack.name || file.name);
-              setProfileMsg(
-                added > 0 ? `已应用：${label}（新增 ${added} 笔流水）` : `已应用：${label}`,
-              );
-            } catch (err) {
-              setProfileMsg(err instanceof Error ? err.message : '导入失败');
-            } finally {
-              setProfileBusy(false);
-              e.target.value = '';
-            }
-          }}
-        />
-        <div className="field section-gap">
-          <label>从链接导入（GitHub raw 等）</label>
-          <input
-            type="url"
-            placeholder="https://raw.githubusercontent.com/…/haytham-ledger-profile.json"
-            value={profileUrl}
-            onChange={(e) => setProfileUrl(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          disabled={profileBusy || !profileUrl.trim()}
-          onClick={async () => {
-            setProfileBusy(true);
-            setProfileMsg('');
-            try {
-              const pack = await fetchProfileFromUrl(profileUrl);
-              const added = applyProfilePack(pack);
-              const label = safeProfileLabel(pack.label || pack.name, '远程配置');
-              setProfileMsg(
-                added > 0 ? `已应用：${label}（新增 ${added} 笔流水）` : `已应用：${label}`,
-              );
-            } catch (err) {
-              setProfileMsg(err instanceof Error ? err.message : '下载失败');
-            } finally {
-              setProfileBusy(false);
-            }
-          }}
-        >
-          从链接加载
-        </button>
-        <div className="field section-gap">
-          <label>或粘贴 JSON</label>
-          <textarea
-            rows={4}
-            placeholder='{ "version": 1, "settings": { ... } }'
-            value={profilePaste}
-            onChange={(e) => setProfilePaste(e.target.value)}
-          />
-        </div>
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          disabled={profileBusy || !profilePaste.trim()}
-          onClick={() => {
-            setProfileBusy(true);
-            setProfileMsg('');
-            try {
-              const pack = parseProfilePack(profilePaste);
-              const added = applyProfilePack(pack);
-              const label = safeProfileLabel(pack.label || pack.name, '粘贴配置');
-              setProfileMsg(
-                added > 0 ? `已应用：${label}（新增 ${added} 笔流水）` : `已应用：${label}`,
-              );
-              setProfilePaste('');
-            } catch (err) {
-              setProfileMsg(err instanceof Error ? err.message : '解析失败');
-            } finally {
-              setProfileBusy(false);
-            }
-          }}
-        >
-          应用粘贴内容
-        </button>
-        {profileMsg && <p className="hint section-gap">{profileMsg}</p>}
-      </GlassCard>
-
-      <GlassCard title="关联设备">
-        <p className="hint" style={{ marginTop: 0 }}>
-          关联后用<strong>同一同步文件或链接</strong>对齐手机与电脑——不是账号云实时同步，但操作上像「关联设备」。
-        </p>
-
-        <div className="field">
-          <label>本机名称</label>
-          <input
-            type="text"
-            value={settings.deviceName ?? ''}
-            maxLength={32}
-            placeholder="例如：我的 iPhone"
-            onChange={(e) => updateSettings({ deviceName: e.target.value })}
-          />
-        </div>
-        <p className="hint" style={{ marginTop: -6 }}>
-          设备 ID：{(settings.deviceId ?? '').slice(0, 8)}…
-          {linked ? ` · 已关联 ${settings.linkCode}` : ' · 尚未关联'}
-        </p>
-
-        {(settings.knownDevices ?? []).length > 0 && (
-          <div className="section-gap">
-            <p className="sheet-section-label">已知设备</p>
-            <ul className="tx-list" style={{ gap: 6 }}>
-              {(settings.knownDevices ?? []).map((d) => (
-                <li key={d.id} className="hint" style={{ margin: 0 }}>
-                  {d.name}
-                  {d.id === settings.deviceId ? '（本机）' : ''}
-                  {' · '}
-                  {d.lastSyncAt ? d.lastSyncAt.slice(0, 16).replace('T', ' ') : ''}
-                </li>
-              ))}
-            </ul>
+            <input
+              ref={syncFileRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setSyncBusy(true);
+                setSyncMsg('');
+                try {
+                  await applyParsed(await file.text(), importMode, `文件 ${file.name}`);
+                } catch (err) {
+                  setSyncMsg(err instanceof Error ? err.message : '导入失败');
+                } finally {
+                  setSyncBusy(false);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <div className="field section-gap">
+              <label>同步链接（https，可选）</label>
+              <input
+                type="url"
+                placeholder="https://raw.githubusercontent.com/…/zhangben-sync.json"
+                value={syncUrlDraft}
+                onChange={(e) => setSyncUrlDraft(e.target.value)}
+                onBlur={() => {
+                  const v = syncUrlDraft.trim();
+                  if (v !== (settings.lastSyncUrl ?? '')) updateSettings({ lastSyncUrl: v || null });
+                }}
+              />
+            </div>
+            <div className="toggle-row">
+              <span style={{ fontSize: '0.86rem', fontWeight: 600 }}>打开时自动拉取</span>
+              <button
+                type="button"
+                className={`toggle ${settings.autoPullSync ? 'on' : ''}`}
+                aria-label="打开时自动拉取"
+                onClick={() => updateSettings({ autoPullSync: !settings.autoPullSync })}
+              />
+            </div>
+            {syncUrlDraft.trim() && (
+              <button
+                type="button"
+                className="btn btn-primary btn-block section-gap"
+                disabled={syncBusy}
+                onClick={async () => {
+                  setSyncBusy(true);
+                  setSyncMsg('');
+                  try {
+                    await pullFromUrl(syncUrlDraft);
+                  } catch (err) {
+                    setSyncMsg(err instanceof Error ? err.message : '同步失败');
+                  } finally {
+                    setSyncBusy(false);
+                  }
+                }}
+              >
+                {syncBusy ? '同步中…' : '立即从链接同步'}
+              </button>
+            )}
+            {syncMsg && <p className="hint section-gap">{syncMsg}</p>}
           </div>
         )}
 
         <button
           type="button"
-          className="btn btn-primary btn-block section-gap"
-          disabled={syncBusy}
-          onClick={handleGeneratePair}
+          className="ios-row ios-row-btn"
+          aria-expanded={openPanel === 'profile'}
+          onClick={() => togglePanel('profile')}
         >
-          生成关联
-        </button>
-        <p className="hint">
-          生成 6 位关联码并下载 <code>zhangben-sync-码.json</code>；把文件隔空投送/传到网盘，另一台导入即可。也可复制配对链接（需自行托管同一 JSON）。
-        </p>
-        {linked && (
-          <button
-            type="button"
-            className="btn btn-secondary btn-block"
-            onClick={() => {
-              const link = pairDeepLink(settings.linkCode!);
-              void copyText(link).then((ok) =>
-                setSyncMsg(ok ? `配对链接已复制：${link}` : `配对链接：${link}`),
-              );
-            }}
-          >
-            复制配对链接
-          </button>
-        )}
-
-        <div className="field section-gap">
-          <label>输入关联码 / 导入同步文件</label>
-          <input
-            type="text"
-            value={pairInput}
-            placeholder="对方的 6–8 位关联码（可选）"
-            onChange={(e) => setPairInput(e.target.value.toUpperCase())}
-            autoCapitalize="characters"
-          />
-        </div>
-        <p className="sheet-section-label">导入方式</p>
-        <div className="chip-row" style={{ marginBottom: 10 }}>
-          <button
-            type="button"
-            className={`chip ${importMode === 'merge' ? 'active' : ''}`}
-            onClick={() => setImportMode('merge')}
-          >
-            合并（推荐）
-          </button>
-          <button
-            type="button"
-            className={`chip ${importMode === 'replace' ? 'active' : ''}`}
-            onClick={() => setImportMode('replace')}
-          >
-            整包替换
-          </button>
-        </div>
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          disabled={syncBusy}
-          onClick={() => syncFileRef.current?.click()}
-        >
-          选择同步文件导入
-        </button>
-        <input
-          ref={syncFileRef}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            setSyncBusy(true);
-            setSyncMsg('');
-            try {
-              await applyParsed(await file.text(), importMode, `文件 ${file.name}`);
-            } catch (err) {
-              setSyncMsg(err instanceof Error ? err.message : '导入失败');
-            } finally {
-              setSyncBusy(false);
-              e.target.value = '';
-            }
-          }}
-        />
-
-        <div className="field section-gap">
-          <label>同步链接（https，可选）</label>
-          <input
-            type="url"
-            placeholder="https://raw.githubusercontent.com/…/zhangben-sync-XXXX.json"
-            value={syncUrlDraft}
-            onChange={(e) => setSyncUrlDraft(e.target.value)}
-            onBlur={() => {
-              const v = syncUrlDraft.trim();
-              if (v !== (settings.lastSyncUrl ?? '')) updateSettings({ lastSyncUrl: v || null });
-            }}
-          />
-        </div>
-        <div className="toggle-row">
-          <div>
-            <div style={{ fontSize: '0.9rem', fontWeight: 650 }}>打开时自动拉取</div>
-            <p className="hint" style={{ margin: '4px 0 0' }}>
-              若已保存同步链接，进入账本时尝试合并拉取（需网络）
-            </p>
+          <div className="ios-row-text">
+            <span className="ios-row-title">导入个人计划配置</span>
           </div>
-          <button
-            type="button"
-            className={`toggle ${settings.autoPullSync ? 'on' : ''}`}
-            aria-label="打开时自动拉取"
-            onClick={() => updateSettings({ autoPullSync: !settings.autoPullSync })}
-          />
-        </div>
-
-        <button
-          type="button"
-          className="btn btn-primary btn-block section-gap"
-          disabled={syncBusy}
-          onClick={async () => {
-            setSyncBusy(true);
-            setSyncMsg('');
-            try {
-              if (syncUrlDraft.trim()) {
-                await pullFromUrl(syncUrlDraft);
-              } else {
-                syncFileRef.current?.click();
-                setSyncMsg('浏览器无法记住上次文件，请选择同步文件；或先填写 https 同步链接。');
-              }
-            } catch (err) {
-              setSyncMsg(err instanceof Error ? err.message : '同步失败');
-            } finally {
-              setSyncBusy(false);
-            }
-          }}
-        >
-          {syncBusy ? '同步中…' : '立即同步'}
+          <span className={`ios-row-chevron ${openPanel === 'profile' ? 'open' : ''}`}>›</span>
         </button>
-        <button
-          type="button"
-          className="btn btn-ghost btn-block"
-          disabled={syncBusy}
-          onClick={() => {
-            downloadSyncFile();
-            setSyncMsg(`已导出 ${syncExportFilename(settings.linkCode)}，可覆盖网盘上的同名文件供另一台拉取。`);
-          }}
-        >
-          导出同步包
-        </button>
-        {syncMsg && <p className="hint section-gap">{syncMsg}</p>}
-      </GlassCard>
-
-      <GlassCard title="数据">
-        <button
-          type="button"
-          className="btn btn-secondary btn-block"
-          onClick={() => {
-            const blob = new Blob([exportJson(state)], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = `zhangben-backup-${currentYm}.json`;
-            a.click();
-            URL.revokeObjectURL(url);
-          }}
-        >
-          导出备份 JSON
-        </button>
-        <button
-          type="button"
-          className="btn btn-primary btn-block section-gap"
-          disabled={jpgBusy}
-          onClick={() => void exportJpg()}
-        >
-          {jpgBusy ? '生成中…' : '导出本月速览 JPG'}
-        </button>
-        <p className="hint">JPG 信息图含本月支出/收入、预算进度与分类条，方便一图分享。</p>
-        <button
-          type="button"
-          className="btn btn-secondary btn-block section-gap"
-          onClick={() => fileRef.current?.click()}
-        >
-          导入备份 JSON（整包替换）
-        </button>
-        <p className="hint">浏览器与添加到主屏幕后的账本可能使用不同的本机存储。换入口时，请从原入口导出 JSON，再到新入口导入。建议定期把备份保存到手机“文件”；清理浏览器数据或卸载应用可能删除记录。</p>
-        <input
-          ref={fileRef}
-          type="file"
-          accept="application/json,.json"
-          hidden
-          onChange={async (e) => {
-            const file = e.target.files?.[0];
-            if (!file) return;
-            try {
-              const text = await file.text();
-              replaceState(importJson(text));
-              alert('导入成功');
-            } catch {
-              alert('导入失败，请检查文件');
-            }
-            e.target.value = '';
-          }}
-        />
-        {settings.monthOpening && settings.monthOpening.ym === currentYm && (
-          <p className="hint section-gap">
-            本月期初汇总（{settings.monthOpening.label ?? settings.monthOpening.ym}）：基础已用 ¥
-            {settings.monthOpening.basicUsed.toFixed(2)}，专项已用 ¥
-            {settings.monthOpening.specialUsed.toFixed(2)}
-            {settings.monthOpening.expenseRmb != null && settings.monthOpening.incomeRmb != null
-              ? `（支出 ¥${settings.monthOpening.expenseRmb.toFixed(2)} − 收入 ¥${settings.monthOpening.incomeRmb.toFixed(2)}）`
-              : ''}
-            。不含逐日明细；新流水从今天叠加。
-          </p>
+        {openPanel === 'profile' && (
+          <div className="ios-row-panel">
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              disabled={profileBusy}
+              onClick={() => profileFileRef.current?.click()}
+            >
+              从文件导入 JSON
+            </button>
+            <input
+              ref={profileFileRef}
+              type="file"
+              accept="application/json,.json"
+              hidden
+              onChange={async (e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setProfileBusy(true);
+                setProfileMsg('');
+                try {
+                  const pack = parseProfilePack(await file.text());
+                  const added = applyProfilePack(pack);
+                  const label = safeProfileLabel(pack.label || pack.name || file.name);
+                  setProfileMsg(added > 0 ? `已应用：${label}（+${added} 笔）` : `已应用：${label}`);
+                } catch (err) {
+                  setProfileMsg(err instanceof Error ? err.message : '导入失败');
+                } finally {
+                  setProfileBusy(false);
+                  e.target.value = '';
+                }
+              }}
+            />
+            <div className="field section-gap">
+              <label>从链接加载</label>
+              <input
+                type="url"
+                placeholder="https://raw.githubusercontent.com/…/profile.json"
+                value={profileUrl}
+                onChange={(e) => setProfileUrl(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              disabled={profileBusy || !profileUrl.trim()}
+              onClick={async () => {
+                setProfileBusy(true);
+                setProfileMsg('');
+                try {
+                  const pack = await fetchProfileFromUrl(profileUrl);
+                  const added = applyProfilePack(pack);
+                  const label = safeProfileLabel(pack.label || pack.name, '远程配置');
+                  setProfileMsg(added > 0 ? `已应用：${label}（+${added} 笔）` : `已应用：${label}`);
+                } catch (err) {
+                  setProfileMsg(err instanceof Error ? err.message : '下载失败');
+                } finally {
+                  setProfileBusy(false);
+                }
+              }}
+            >
+              从链接加载
+            </button>
+            <div className="field section-gap">
+              <label>或粘贴 JSON</label>
+              <textarea
+                rows={3}
+                placeholder='{ "version": 1, "settings": { ... } }'
+                value={profilePaste}
+                onChange={(e) => setProfilePaste(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-block"
+              disabled={profileBusy || !profilePaste.trim()}
+              onClick={() => {
+                setProfileBusy(true);
+                setProfileMsg('');
+                try {
+                  const pack = parseProfilePack(profilePaste);
+                  const added = applyProfilePack(pack);
+                  const label = safeProfileLabel(pack.label || pack.name, '粘贴配置');
+                  setProfileMsg(added > 0 ? `已应用：${label}（+${added} 笔）` : `已应用：${label}`);
+                  setProfilePaste('');
+                } catch (err) {
+                  setProfileMsg(err instanceof Error ? err.message : '解析失败');
+                } finally {
+                  setProfileBusy(false);
+                }
+              }}
+            >
+              应用粘贴内容
+            </button>
+            {profileMsg && <p className="hint section-gap">{profileMsg}</p>}
+          </div>
         )}
+      </section>
+
+      {/* Destructive action separated like iOS Settings */}
+      <section className="glass ios-group section-gap">
         <button
           type="button"
-          className="btn btn-danger btn-block section-gap"
+          className="ios-row ios-row-btn ios-row-danger"
           onClick={() => {
-            if (confirm('确定清空所有本地数据？不可恢复。')) resetAll();
+            if (confirm('确定清空所有本地数据？此操作不可恢复。')) resetAll();
           }}
         >
-          清空本地数据
+          <span>清空本地数据</span>
         </button>
-        <p className="hint">账本数据保存在本机浏览器；跨设备请用上方「关联设备」同步文件/链接。</p>
-      </GlassCard>
-
-    </>
+      </section>
+      <p className="hint" style={{ textAlign: 'center', marginTop: 10 }}>
+        所有账本数据保存在本机浏览器，不上传云端。
+      </p>
+    </div>
   );
 }

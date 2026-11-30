@@ -3696,4 +3696,447 @@ html[data-palette="lilac"] {
   white-space: nowrap;
 }
 
+.vacation-period-card {
+  padding: 12px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.56);
+  border: 1px solid rgba(255, 255, 255, 0.78);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.vacation-period-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vacation-period-head strong {
+  font-size: 0.9rem;
+  color: var(--blue-800);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vacation-impact-list {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 8px 10px;
+  border-radius: 12px;
+  background: rgba(219, 234, 254, 0.34);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.vacation-impact-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vacation-impact-list li span:first-child {
+  font-weight: 650;
+  color: var(--blue-800);
+}
+
+/* ==========================================================================
+   Apple HIG Redesign + Crystal-Clear Floating Liquid Glass Capsule Dock
+   ========================================================================== */
+.app-shell {
+  padding: 14px 14px calc(104px + var(--safe-bottom));
+}
+
+.app-header {
+  margin-bottom: 12px;
+  padding: 2px 4px;
+}
+
+.app-large-title {
+  margin: 0;
+  font-size: 1.75rem;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.15;
+  color: var(--text);
+  background: none;
+  -webkit-background-clip: initial;
+  background-clip: initial;
+}
+
+/* Hero Balance Card (Dashboard) */
+.hero-balance-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  margin-bottom: 10px;
+}
+
+.hero-balance {
+  font-size: clamp(1.9rem, 8.5vw, 2.5rem);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--blue-800);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-balance-meta {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.hero-sub-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Calendar compact 3-column summary strip */
+.cal-summary-strip {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.cal-summary-strip .stat-pill {
+  padding: 10px 8px;
+}
+
+.cal-summary-strip .stat-pill .v {
+  font-size: clamp(0.88rem, 3.6vw, 1.04rem);
+}
+
+/* Wallets side-by-side basic/special cards */
+.wallet-split-2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.wallet-split-2 > .glass {
+  margin-top: 0;
+  padding: 14px 12px;
+}
+
+.wallet-compact-remain {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: 8px;
+}
+
+.wallet-compact-remain .k {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+
+.wallet-compact-remain strong {
+  font-size: clamp(1.05rem, 4.2vw, 1.25rem);
+  font-weight: 780;
+  color: var(--blue-800);
+  font-variant-numeric: tabular-nums;
+}
+
+.wallet-compact-remain strong.neg {
+  color: var(--red-500);
+}
+
+/* Transaction list single-line top toolbar */
+.tx-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.tx-month-input {
+  flex: 0 0 auto;
+  width: 138px;
+  min-height: 40px;
+  padding: 6px 12px;
+  border-radius: var(--radius-pill);
+  border: 1px solid rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.45);
+  font-size: 0.86rem;
+  font-weight: 650;
+  color: var(--blue-800);
+  outline: none;
+}
+
+.tx-toolbar .tx-filter-btn {
+  flex: 1 1 auto;
+  min-width: 0;
+  justify-content: space-between;
+}
+
+/* BudgetFxBar collapsible drawer */
+.bfx-drawer {
+  padding-top: 10px;
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* iOS Settings Grouped Inset Lists */
+.ios-settings {
+  display: flex;
+  flex-direction: column;
+}
+
+.ios-section-label {
+  margin: 14px 6px 6px;
+  font-size: 0.76rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.ios-settings > .ios-section-label:first-child {
+  margin-top: 0;
+}
+
+.ios-group-card {
+  padding: 14px 16px;
+}
+
+.ios-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ios-card-title {
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.ios-group {
+  padding: 0;
+  overflow: hidden;
+}
+
+.ios-group + .ios-group {
+  margin-top: 14px;
+}
+
+.ios-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 52px;
+  padding: 11px 16px;
+  text-align: left;
+  position: relative;
+}
+
+.ios-row + .ios-row::before,
+.ios-row-panel + .ios-row::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 16px;
+  right: 0;
+  height: 1px;
+  background: rgba(15, 23, 42, 0.07);
+}
+
+.ios-row-btn {
+  transition: background-color 140ms ease;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.ios-row-btn:active {
+  background: rgba(59, 130, 246, 0.08);
+}
+
+.ios-row-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.ios-row-title {
+  font-size: 0.92rem;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.ios-row-sub {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+}
+
+.ios-row-value {
+  flex-shrink: 0;
+  font-size: 0.8rem;
+  font-weight: 500;
+  color: var(--text-muted);
+  max-width: 44%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ios-row-chevron {
+  flex-shrink: 0;
+  font-size: 1.15rem;
+  font-weight: 600;
+  color: rgba(100, 116, 139, 0.65);
+  line-height: 1;
+  transition: transform 200ms var(--ease-out);
+}
+
+.ios-row-chevron.open {
+  transform: rotate(90deg);
+}
+
+.ios-row-panel {
+  padding: 12px 16px 14px;
+  background: rgba(255, 255, 255, 0.28);
+  border-top: 1px solid rgba(15, 23, 42, 0.06);
+}
+
+.ios-row-danger {
+  justify-content: center;
+  color: var(--red-600);
+  font-weight: 650;
+  font-size: 0.92rem;
+}
+
+/* ==========================================================================
+   Floating Crystal-Clear Liquid Glass Capsule Dock (Video-inspired)
+   ========================================================================== */
+.bottom-nav.liquid-dock {
+  position: fixed;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(12px, calc(var(--safe-bottom) + 6px));
+  width: min(462px, calc(100% - 18px));
+  padding: 5px 5px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.82);
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.44) 0%,
+    rgba(242, 248, 255, 0.26) 52%,
+    rgba(255, 255, 255, 0.34) 100%
+  );
+  backdrop-filter: blur(28px) saturate(215%) brightness(1.04);
+  -webkit-backdrop-filter: blur(28px) saturate(215%) brightness(1.04);
+  box-shadow:
+    0 12px 34px rgba(37, 99, 235, 0.12),
+    0 2px 10px rgba(15, 23, 42, 0.06),
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.94),
+    inset 0 -1px 0 rgba(147, 197, 253, 0.24);
+  overflow: hidden;
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.bottom-nav.liquid-dock::before {
+  content: "";
+  position: absolute;
+  inset: 0 10% auto 10%;
+  height: 44%;
+  border-radius: 9999px;
+  pointer-events: none;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.56), rgba(255, 255, 255, 0));
+  z-index: 0;
+}
+
+.bottom-nav.liquid-dock.bottom-nav-7 {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 0;
+  padding: 5px 5px;
+}
+
+.bottom-nav.liquid-dock .nav-item {
+  min-height: 50px;
+  padding: 5px 1px;
+  border-radius: 9999px;
+  color: rgba(51, 65, 85, 0.78);
+  transition: color 180ms ease, transform 180ms var(--ease-out);
+}
+
+.bottom-nav.liquid-dock .nav-item.active {
+  color: var(--blue-600);
+}
+
+.bottom-nav.liquid-dock .dock-liquid-blob {
+  border-radius: 9999px;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.62) 0%,
+    rgba(191, 224, 255, 0.34) 46%,
+    rgba(147, 197, 253, 0.26) 100%
+  );
+  backdrop-filter: blur(12px) saturate(230%) brightness(1.06);
+  -webkit-backdrop-filter: blur(12px) saturate(230%) brightness(1.06);
+  border: 1px solid rgba(255, 255, 255, 0.9);
+  box-shadow:
+    0 4px 16px rgba(59, 130, 246, 0.16),
+    inset 0 1.5px 1px rgba(255, 255, 255, 0.96),
+    inset 0 -1.5px 3px rgba(59, 130, 246, 0.14);
+  transition:
+    transform 400ms cubic-bezier(0.22, 1.38, 0.36, 1),
+    width 340ms cubic-bezier(0.22, 1.38, 0.36, 1),
+    opacity 180ms ease,
+    box-shadow 220ms ease;
+  will-change: transform;
+}
+
+.bottom-nav.liquid-dock .dock-liquid-blob::after {
+  content: "";
+  position: absolute;
+  inset: 1.5px 16% auto 16%;
+  height: 40%;
+  border-radius: 9999px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0));
+  opacity: 0.95;
+}
+
+.bottom-nav.liquid-dock .dock-liquid-blob--dragging {
+  transition: none !important;
+  border-radius: 9999px;
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.72) 0%,
+    rgba(186, 222, 255, 0.42) 48%,
+    rgba(147, 197, 253, 0.34) 100%
+  );
+  box-shadow:
+    0 8px 24px rgba(59, 130, 246, 0.24),
+    inset 0 2px 1.5px rgba(255, 255, 255, 1),
+    inset 0 -2px 4px rgba(59, 130, 246, 0.18);
+}
+
+.bottom-nav.liquid-dock .dock-liquid-blob--bump {
+  box-shadow:
+    0 6px 20px rgba(59, 130, 246, 0.22),
+    inset 0 1.5px 1px rgba(255, 255, 255, 1),
+    inset 0 -1.5px 3px rgba(59, 130, 246, 0.16);
+}
+
+
 

@@ -72,11 +72,24 @@ export default function App() {
     };
   }, [store.settings.autoPullSync, store.settings.lastSyncUrl, store]);
 
+  const TAB_TITLES: Record<TabId, string> = {
+    home: '总览',
+    calendar: '日历',
+    add: '记账',
+    wallets: '小荷包',
+    pantry: '冰箱库存',
+    list: '流水',
+    settings: '设置',
+  };
+
   const budgetsUnset =
     (store.settings.basicBudget ?? 0) <= 0 && (store.settings.specialBudget ?? 0) <= 0;
+  const vac = store.monthStats.vacation;
   const subtitle = budgetsUnset
-    ? '本地记账 · 预算未设置'
-    : `本地记账 · ${store.settings.basicBudget} + ${store.settings.specialBudget}`;
+    ? '本地记账 · 未设月预算'
+    : vac.hasVacation
+      ? `${store.currentYm.replace('-', '年')}月 · 假期折算 ¥${store.monthStats.totalBudget.toFixed(0)}`
+      : `${store.currentYm.replace('-', '年')}月 · 月预算 ¥${(store.settings.basicBudget + store.settings.specialBudget).toFixed(0)}`;
 
   // Keep pages mounted so derived budget/calendar figures stay live when adding txs
   // (hidden tabs still receive store updates; only the active page is shown).
@@ -84,7 +97,7 @@ export default function App() {
     <div className="app-shell">
       <header className="app-header">
         <div>
-          <h1>账本</h1>
+          <h1 className="app-large-title">{TAB_TITLES[tab]}</h1>
           <p className="subtitle">{subtitle}</p>
         </div>
       </header>

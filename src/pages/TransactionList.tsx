@@ -123,11 +123,14 @@ export function TransactionList({ store }: Props) {
   return (
     <>
       <GlassCard title="流水明细">
-        <div className="field">
-          <label>月份</label>
-          <input type="month" value={ym} onChange={(e) => setYm(e.target.value)} />
-        </div>
-        <div className="tx-filter-bar">
+        <div className="tx-toolbar">
+          <input
+            type="month"
+            className="tx-month-input"
+            aria-label="选择月份"
+            value={ym}
+            onChange={(e) => setYm(e.target.value)}
+          />
           <button
             type="button"
             className={`tx-filter-btn ${filterActive ? 'has-filter' : ''}`}
@@ -142,13 +145,13 @@ export function TransactionList({ store }: Props) {
         </div>
         <div className="stat-grid" style={{ marginBottom: 12 }}>
           <div className="stat-pill">
-            <div className="k">本月流水支出</div>
+            <div className="k">本月支出</div>
             <div className="v" style={{ color: 'var(--red-500)' }}>
               {formatRmb(sumExpense)}
             </div>
           </div>
           <div className="stat-pill">
-            <div className="k">收入合计</div>
+            <div className="k">本月收入</div>
             <div className="v" style={{ color: 'var(--green-600)' }}>
               {formatRmb(sumIncome)}
             </div>
