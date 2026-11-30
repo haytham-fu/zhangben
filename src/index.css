@@ -4138,5 +4138,186 @@ html[data-palette="lilac"] {
     inset 0 -1.5px 3px rgba(59, 130, 246, 0.16);
 }
 
+/* ==========================================================================
+   Tactile Press Feedback & Spring Micro-Interactions (iOS Safari + Desktop)
+   ========================================================================== */
+:root {
+  --ease-spring-rebound: cubic-bezier(0.22, 1.4, 0.36, 1);
+  --ease-press-in: cubic-bezier(0.2, 0, 0, 1);
+}
+
+/* Crisp spring rebound on release; ultra-snappy press-in on touch/click */
+.btn,
+.btn-icon,
+.chip,
+.cat-btn,
+.pay-sheet-btn,
+.food-where-btn,
+.pantry-pick-btn,
+.tx-filter-btn,
+.cal-cell:not(.cal-pad),
+.palette-swatch,
+.wallet-color-swatch,
+.fixed-rule-card,
+.tx-item,
+.ios-row-btn {
+  transition:
+    transform 260ms var(--ease-spring-rebound),
+    background-color 140ms ease,
+    border-color 140ms ease,
+    box-shadow 180ms ease,
+    filter 140ms ease,
+    opacity 140ms ease;
+}
+
+/* Primary & Danger & Hero buttons: distinct press-in + shadow compression + brightness */
+.btn-primary.is-pressed,
+.btn-primary:active:not(:disabled),
+.btn-danger.is-pressed,
+.btn-danger:active:not(:disabled) {
+  transform: scale(0.95);
+  filter: brightness(0.93);
+  box-shadow:
+    inset 0 2px 4px rgba(15, 23, 42, 0.18),
+    0 2px 6px rgba(37, 99, 235, 0.18);
+  transition-duration: 75ms;
+  transition-timing-function: var(--ease-press-in);
+}
+
+/* Secondary / Ghost / Icon buttons: translucent glass flash + crisp press-in */
+.btn-secondary.is-pressed,
+.btn-secondary:active:not(:disabled),
+.btn-ghost.is-pressed,
+.btn-ghost:active:not(:disabled),
+.btn-icon.is-pressed,
+.btn-icon:active:not(:disabled) {
+  transform: scale(0.94);
+  background: rgba(191, 219, 254, 0.5);
+  border-color: rgba(147, 197, 253, 0.72);
+  box-shadow: inset 0 1px 3px rgba(37, 99, 235, 0.12);
+  transition-duration: 75ms;
+  transition-timing-function: var(--ease-press-in);
+}
+
+/* Chips, category tiles, payment tiles, calendar cells, swatches */
+.chip.is-pressed,
+.chip:active:not(:disabled),
+.tx-filter-btn.is-pressed,
+.tx-filter-btn:active,
+.cat-btn.is-pressed,
+.cat-btn:active,
+.pay-sheet-btn.is-pressed,
+.pay-sheet-btn:active,
+.food-where-btn.is-pressed,
+.food-where-btn:active,
+.pantry-pick-btn.is-pressed,
+.pantry-pick-btn:active,
+.cal-cell:not(.cal-pad).is-pressed,
+.cal-cell:not(.cal-pad):active,
+.palette-swatch.is-pressed,
+.palette-swatch:active,
+.wallet-color-swatch.is-pressed,
+.wallet-color-swatch:active {
+  transform: scale(0.935);
+  filter: brightness(0.95);
+  box-shadow:
+    inset 0 1px 3px rgba(37, 99, 235, 0.14),
+    0 1px 4px rgba(37, 99, 235, 0.08);
+  transition-duration: 70ms;
+  transition-timing-function: var(--ease-press-in);
+}
+
+/* iOS Settings rows & list cards: native highlight wash + gentle press */
+.ios-row-btn.is-pressed,
+.ios-row-btn:active {
+  background: rgba(59, 130, 246, 0.13);
+  transform: scale(0.988);
+  transition-duration: 65ms;
+  transition-timing-function: var(--ease-press-in);
+}
+
+.tx-item.is-pressed,
+.tx-item:active,
+.fixed-rule-card.is-pressed,
+.fixed-rule-card:active {
+  background: rgba(219, 234, 254, 0.65);
+  border-color: rgba(147, 197, 253, 0.65);
+  transform: scale(0.975);
+  transition-duration: 70ms;
+  transition-timing-function: var(--ease-press-in);
+}
+
+/* Authentic iOS UISwitch: thumb stretches on press & springs across on toggle */
+.toggle {
+  transition: background-color 220ms ease, transform 200ms var(--ease-spring-rebound);
+}
+
+.toggle::after {
+  transition:
+    transform 280ms var(--ease-spring-rebound),
+    width 160ms var(--ease-out),
+    box-shadow 180ms ease;
+}
+
+.toggle.is-pressed,
+.toggle:active {
+  transform: scale(0.96);
+}
+
+.toggle.is-pressed::after,
+.toggle:active::after {
+  width: 29px;
+}
+
+.toggle.on.is-pressed::after,
+.toggle.on:active::after {
+  transform: translateX(17px);
+}
+
+/* Smooth reveal for expandable Settings panels & BudgetFxBar drawer */
+@keyframes panel-reveal {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ios-row-panel,
+.bfx-drawer,
+.ics-preview-box {
+  animation: panel-reveal 200ms var(--ease-out) both;
+}
+
+/* Reduced motion: preserve clear color/opacity feedback, remove scale/bounce */
+@media (prefers-reduced-motion: reduce) {
+  .btn.is-pressed,
+  .btn-icon.is-pressed,
+  .chip.is-pressed,
+  .tx-filter-btn.is-pressed,
+  .cat-btn.is-pressed,
+  .pay-sheet-btn.is-pressed,
+  .food-where-btn.is-pressed,
+  .pantry-pick-btn.is-pressed,
+  .cal-cell.is-pressed,
+  .palette-swatch.is-pressed,
+  .wallet-color-swatch.is-pressed,
+  .ios-row-btn.is-pressed,
+  .tx-item.is-pressed,
+  .fixed-rule-card.is-pressed,
+  .toggle.is-pressed {
+    transform: none !important;
+  }
+  .ios-row-panel,
+  .bfx-drawer,
+  .ics-preview-box {
+    animation: fade-in 140ms ease both !important;
+  }
+}
+
+
 
 

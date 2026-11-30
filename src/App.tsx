@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { BottomNav, type TabId } from './components/BottomNav';
 import { useStore } from './hooks/useStore';
+import { useTactileFeedback } from './hooks/useTactileFeedback';
 import { useThemeAppearance } from './hooks/useThemeAppearance';
 import { AddTransaction } from './pages/AddTransaction';
 import { CalendarPage } from './pages/Calendar';
@@ -14,6 +15,7 @@ import { consumePairCodeFromLocation, fetchSyncPackFromUrl } from './utils/sync'
 
 export default function App() {
   const store = useStore();
+  useTactileFeedback();
   const [tab, setTab] = useState<TabId>('home');
   const [standalone, setStandalone] = useState(false);
 
