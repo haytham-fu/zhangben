@@ -25,62 +25,66 @@ interface Props {
   onChange: (tab: TabId) => void;
 }
 
-interface BlobRect {
-  left: number;
-  width: number;
-  height: number;
-  top: number;
-}
+const PAD_X = 3;
+const PAD_Y = 3;
 
-const PAD_X = 2;
-const PAD_Y = 2;
-
-function rectForButton(nav: HTMLElement, btn: HTMLElement): BlobRect {
-  const nr = nav.getBoundingClientRect();
-  const br = btn.getBoundingClientRect();
-  return {
-    left: br.left - nr.left + PAD_X,
-    width: Math.max(0, br.width - PAD_X * 2),
-    height: Math.max(0, br.height - PAD_Y * 2),
-    top: br.top - nr.top + PAD_Y,
-  };
+function rubberBand(overshoot: number, maxStretch = 38): number {
+  const abs = Math.abs(overshoot);
+  if (abs === 0) return 0;
+  const damped = (1 - 1 / ((abs * 0.55) / maxStretch + 1)) * maxStretch;
+  return overshoot < 0 ? -damped : damped;
 }
 
 /**
- * Floating Liquid Glass Capsule Dock (inspired by Apple iOS 26 / Breeze):
- * - Supports both crisp tap switching AND silky finger-slide scrubbing on mobile.
- * - Translucent specular glass droplet stretches elastically with velocity and snaps with Q-bounce spring.
+ * Apple iOS 26 Liquid Glass Floating Capsule Dock:
+ * - Real-time 60/120fps dual-spring physics (asymmetric leading & trailing edges)
+ *   so the crystal glass droplet stretches like liquid when sliding and settles
+ *   with an authentic Q-bounce jelly wobble.
+ * - Swells & lifts on touch/drag (never shrinks), rubber-bands at ends,
+ *   and magnifies the icon underneath like an optical lens.
  */
 export function BottomNav({ active, onChange }: Props) {
   const navRef = useRef<HTMLElement>(null);
+  const blobRef = useRef<HTMLSpanElement>(null);
   const btnRefs = useRef<Partial<Record<TabId, HTMLButtonElement | null>>>({});
 
-  const [blob, setBlob] = useState<BlobRect>({ left: 0, width: 0, height: 0, top: 0 });
-  const [ready, setReady] = useState(false);
-  const [bump, setBump] = useState(false);
-  const [stretchX, setStretchX] = useState(1);
-  const [stretchY, setStretchY] = useState(1);
-  const [travelDir, setTravelDir] = useState<1 | -1 | 0>(0);
   const [dragging, setDragging] = useState(false);
-  const [dragHoverTab, setDragHoverTab] = useState<TabId | null>(null);
+  const [pressing, setPressing] = useState(false);
+  const [visualActive, setVisualActive] = useState<TabId>(active);
 
   const reduceMotion = useRef(false);
-  const prevActive = useRef(active);
-  const dragRef = useRef<{
-    pointerId: number | null;
-    startX: number;
-    lastX: number;
-    lastTime: number;
-    activeDrag: boolean;
-    suppressNextClick: boolean;
-  }>({
-    pointerId: null,
+  const activeRef = useRef(active);
+  activeRef.current = active;
+
+  // Dual-spring physics state (kept in ref for zero-rerender 120fps rAF updates)
+  const phys = useRef({
+    initialized: false,
+    left: 0,
+    leftV: 0,
+    right: 0,
+    rightV: 0,
+    targetLeft: 0,
+    targetRight: 0,
+    top: PAD_Y,
+    height: 46,
+    baseWidth: 56,
+    swell: 1,
+    swellV: 0,
+    targetSwell: 1,
+    rafId: 0 as number,
+    lastTs: 0,
+  });
+
+  const dragRef = useRef({
+    pointerId: null as number | null,
     startX: 0,
-    lastX: 0,
-    lastTime: 0,
     activeDrag: false,
     suppressNextClick: false,
   });
+
+  useEffect(() => {
+    setVisualActive(active);
+  }, [active]);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
@@ -92,98 +96,197 @@ export function BottomNav({ active, onChange }: Props) {
     return () => mq.removeEventListener('change', onMq);
   }, []);
 
-  const measureTab = useCallback((tabId: TabId) => {
+  const measureTabBounds = useCallback((tabId: TabId) => {
     const nav = navRef.current;
     const btn = btnRefs.current[tabId];
     if (!nav || !btn) return null;
-    return rectForButton(nav, btn);
+    const nr = nav.getBoundingClientRect();
+    const br = btn.getBoundingClientRect();
+    const left = br.left - nr.left + PAD_X;
+    const width = Math.max(24, br.width - PAD_X * 2);
+    const height = Math.max(24, br.height - PAD_Y * 2);
+    const top = br.top - nr.top + PAD_Y;
+    return { left, right: left + width, width, height, top, navWidth: nr.width };
   }, []);
 
-  const measureActive = useCallback(() => {
-    const r = measureTab(active);
-    if (!r) return;
-    setBlob(r);
-    setReady(true);
-  }, [active, measureTab]);
+  const applyBlobStyle = useCallback(() => {
+    const el = blobRef.current;
+    const p = phys.current;
+    if (!el || !p.initialized) return;
+
+    const minW = Math.max(20, p.baseWidth * 0.72);
+    const rawW = p.right - p.left;
+    const w = Math.max(minW, rawW);
+    const cx = (p.left + p.right) * 0.5;
+    const drawLeft = cx - w * 0.5;
+
+    // Volume-conserving jelly squish: stretches thinner when elongated, pops taller when compressed
+    const stretchRatio = Math.max(0.75, Math.min(1.8, w / Math.max(1, p.baseWidth)));
+    const volumeScaleY = 1 / Math.pow(stretchRatio, 0.34);
+    const finalScaleY = p.swell * volumeScaleY;
+    const finalScaleX = 1 + (p.swell - 1) * 0.45;
+
+    // Subtle specular gloss shift driven by horizontal velocity
+    const avgV = (p.leftV + p.rightV) * 0.5;
+    const glossShift = Math.max(-18, Math.min(18, avgV * 0.014));
+
+    el.style.opacity = '1';
+    el.style.width = `${w.toFixed(2)}px`;
+    el.style.height = `${p.height.toFixed(2)}px`;
+    el.style.transform = `translate3d(${drawLeft.toFixed(2)}px, ${p.top.toFixed(2)}px, 0) scale(${finalScaleX.toFixed(4)}, ${finalScaleY.toFixed(4)})`;
+    el.style.setProperty('--gloss-shift', `${glossShift.toFixed(1)}px`);
+  }, []);
+
+  const startLoop = useCallback(() => {
+    const p = phys.current;
+    if (p.rafId) return;
+    p.lastTs = performance.now();
+
+    const step = (ts: number) => {
+      const dt = Math.min(0.032, Math.max(0.004, (ts - p.lastTs) / 1000));
+      p.lastTs = ts;
+
+      if (reduceMotion.current) {
+        p.left = p.targetLeft;
+        p.right = p.targetRight;
+        p.leftV = 0;
+        p.rightV = 0;
+        p.swell = p.targetSwell;
+        p.swellV = 0;
+        applyBlobStyle();
+        p.rafId = 0;
+        return;
+      }
+
+      const movingRight = p.targetRight > p.right + 0.5;
+      const movingLeft = p.targetLeft < p.left - 0.5;
+      const isDragging = dragRef.current.activeDrag;
+
+      // Asymmetric dual-spring constants (leading edge races ahead, trailing edge trails like liquid)
+      const leadK = isDragging ? 520 : 420;
+      const leadC = isDragging ? 24 : 18; // slightly underdamped for crisp Q-bounce
+      const trailK = isDragging ? 230 : 215;
+      const trailC = isDragging ? 17 : 13.5; // juicy liquid jelly catch-up & wobble
+      const settleK = 340;
+      const settleC = 15.5;
+
+      const leftK = movingLeft ? leadK : movingRight ? trailK : settleK;
+      const leftC = movingLeft ? leadC : movingRight ? trailC : settleC;
+      const rightK = movingRight ? leadK : movingLeft ? trailK : settleK;
+      const rightC = movingRight ? leadC : movingLeft ? trailC : settleC;
+
+      // Semi-implicit Euler integration for left edge, right edge, and press swell
+      const leftAcc = (p.targetLeft - p.left) * leftK - p.leftV * leftC;
+      p.leftV += leftAcc * dt;
+      p.left += p.leftV * dt;
+
+      const rightAcc = (p.targetRight - p.right) * rightK - p.rightV * rightC;
+      p.rightV += rightAcc * dt;
+      p.right += p.rightV * dt;
+
+      const swellAcc = (p.targetSwell - p.swell) * 380 - p.swellV * 17;
+      p.swellV += swellAcc * dt;
+      p.swell += p.swellV * dt;
+
+      applyBlobStyle();
+
+      const settled =
+        !isDragging &&
+        Math.abs(p.targetLeft - p.left) < 0.08 &&
+        Math.abs(p.targetRight - p.right) < 0.08 &&
+        Math.abs(p.leftV) < 0.4 &&
+        Math.abs(p.rightV) < 0.4 &&
+        Math.abs(p.targetSwell - p.swell) < 0.002 &&
+        Math.abs(p.swellV) < 0.02;
+
+      if (settled) {
+        p.left = p.targetLeft;
+        p.right = p.targetRight;
+        p.leftV = 0;
+        p.rightV = 0;
+        p.swell = p.targetSwell;
+        p.swellV = 0;
+        applyBlobStyle();
+        p.rafId = 0;
+        return;
+      }
+
+      p.rafId = window.requestAnimationFrame(step);
+    };
+
+    p.rafId = window.requestAnimationFrame(step);
+  }, [applyBlobStyle]);
+
+  const syncToTab = useCallback(
+    (tabId: TabId, instant = false) => {
+      const bounds = measureTabBounds(tabId);
+      if (!bounds) return;
+      const p = phys.current;
+      p.top = bounds.top;
+      p.height = bounds.height;
+      p.baseWidth = bounds.width;
+      p.targetLeft = bounds.left;
+      p.targetRight = bounds.right;
+
+      if (!p.initialized || instant || reduceMotion.current) {
+        p.left = bounds.left;
+        p.right = bounds.right;
+        p.leftV = 0;
+        p.rightV = 0;
+        p.initialized = true;
+        applyBlobStyle();
+      } else {
+        // Give a gentle initial Q-bounce kick on tap jumps
+        p.swellV += 1.4;
+        startLoop();
+      }
+    },
+    [measureTabBounds, applyBlobStyle, startLoop],
+  );
 
   useLayoutEffect(() => {
     if (!dragRef.current.activeDrag) {
-      measureActive();
+      syncToTab(active, !phys.current.initialized);
     }
-  }, [measureActive, active]);
+  }, [active, syncToTab]);
 
   useEffect(() => {
     const nav = navRef.current;
     if (!nav) return;
-    const ro = new ResizeObserver(() => {
-      if (!dragRef.current.activeDrag) measureActive();
-    });
+    const onResize = () => {
+      if (!dragRef.current.activeDrag) syncToTab(activeRef.current, true);
+    };
+    const ro = new ResizeObserver(onResize);
     ro.observe(nav);
-    window.addEventListener('resize', measureActive);
+    window.addEventListener('resize', onResize);
     return () => {
       ro.disconnect();
-      window.removeEventListener('resize', measureActive);
+      window.removeEventListener('resize', onResize);
+      if (phys.current.rafId) window.cancelAnimationFrame(phys.current.rafId);
     };
-  }, [measureActive]);
-
-  // Q-bounce stretch animation when switching tabs via tap
-  useEffect(() => {
-    if (reduceMotion.current || dragRef.current.activeDrag) {
-      setBump(false);
-      if (!dragRef.current.activeDrag) {
-        setStretchX(1);
-        setStretchY(1);
-        setTravelDir(0);
-      }
-      prevActive.current = active;
-      return;
-    }
-    const prev = prevActive.current;
-    prevActive.current = active;
-    if (prev === active) return;
-
-    const prevIdx = TABS.findIndex((t) => t.id === prev);
-    const nextIdx = TABS.findIndex((t) => t.id === active);
-    const dir: 1 | -1 | 0 =
-      prevIdx < 0 || nextIdx < 0 ? 0 : nextIdx > prevIdx ? 1 : nextIdx < prevIdx ? -1 : 0;
-    const dist = Math.min(3, Math.abs(nextIdx - prevIdx));
-    setTravelDir(dir);
-    setStretchX(1 + 0.08 + dist * 0.035);
-    setStretchY(0.95);
-    setBump(false);
-    const raf = window.requestAnimationFrame(() => setBump(true));
-    const settle = window.setTimeout(() => {
-      setStretchX(1);
-      setStretchY(1);
-      setTravelDir(0);
-    }, 170);
-    const clearBump = window.setTimeout(() => setBump(false), 380);
-    return () => {
-      window.cancelAnimationFrame(raf);
-      window.clearTimeout(settle);
-      window.clearTimeout(clearBump);
-    };
-  }, [active]);
+  }, [syncToTab]);
 
   const tabAtClientX = useCallback((clientX: number): TabId => {
     const nav = navRef.current;
-    if (!nav) return active;
+    if (!nav) return activeRef.current;
     const nr = nav.getBoundingClientRect();
     const rel = Math.max(0, Math.min(nr.width - 1, clientX - nr.left));
     const idx = Math.min(TABS.length - 1, Math.max(0, Math.floor((rel / nr.width) * TABS.length)));
     return TABS[idx].id;
-  }, [active]);
+  }, []);
 
   function handlePointerDown(e: ReactPointerEvent<HTMLElement>) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     dragRef.current = {
       pointerId: e.pointerId,
       startX: e.clientX,
-      lastX: e.clientX,
-      lastTime: performance.now(),
       activeDrag: false,
       suppressNextClick: false,
     };
+    setPressing(true);
+    // Apple Liquid Glass: swells & lifts immediately on touch
+    phys.current.targetSwell = 1.15;
+    startLoop();
   }
 
   function handlePointerMove(e: ReactPointerEvent<HTMLElement>) {
@@ -194,10 +297,11 @@ export function BottomNav({ active, onChange }: Props) {
 
     const dxFromStart = e.clientX - d.startX;
     if (!d.activeDrag) {
-      if (Math.abs(dxFromStart) < 7) return;
+      if (Math.abs(dxFromStart) < 5) return;
       d.activeDrag = true;
       d.suppressNextClick = true;
       setDragging(true);
+      phys.current.targetSwell = 1.18;
       try {
         nav.setPointerCapture(e.pointerId);
       } catch {
@@ -207,34 +311,26 @@ export function BottomNav({ active, onChange }: Props) {
 
     const nr = nav.getBoundingClientRect();
     const itemWidth = nr.width / TABS.length;
-    const pillWidth = Math.max(0, itemWidth - PAD_X * 2);
+    const pillWidth = Math.max(24, itemWidth - PAD_X * 2);
     const minLeft = PAD_X;
     const maxLeft = Math.max(minLeft, nr.width - pillWidth - PAD_X);
-    const targetLeft = Math.max(minLeft, Math.min(maxLeft, e.clientX - nr.left - pillWidth / 2));
 
-    const now = performance.now();
-    const dt = Math.max(8, now - d.lastTime);
-    const vx = (e.clientX - d.lastX) / dt; // px per ms
-    d.lastX = e.clientX;
-    d.lastTime = now;
-
-    if (!reduceMotion.current) {
-      const speed = Math.min(1.6, Math.abs(vx));
-      setStretchX(1 + 0.05 + speed * 0.14);
-      setStretchY(1.04 - speed * 0.06);
-      setTravelDir(vx > 0.03 ? 1 : vx < -0.03 ? -1 : 0);
+    const rawLeft = e.clientX - nr.left - pillWidth * 0.5;
+    let targetLeft = rawLeft;
+    if (rawLeft < minLeft) {
+      targetLeft = minLeft + rubberBand(rawLeft - minLeft);
+    } else if (rawLeft > maxLeft) {
+      targetLeft = maxLeft + rubberBand(rawLeft - maxLeft);
     }
 
-    setBlob((prev) => ({
-      ...prev,
-      left: targetLeft,
-      width: pillWidth,
-    }));
+    phys.current.baseWidth = pillWidth;
+    phys.current.targetLeft = targetLeft;
+    phys.current.targetRight = targetLeft + pillWidth;
+    startLoop();
 
     const hovered = tabAtClientX(e.clientX);
-    setDragHoverTab(hovered);
-    if (hovered !== active) {
-      prevActive.current = hovered;
+    setVisualActive(hovered);
+    if (hovered !== activeRef.current) {
       onChange(hovered);
     }
   }
@@ -245,6 +341,7 @@ export function BottomNav({ active, onChange }: Props) {
     const wasDragging = d.activeDrag;
     d.pointerId = null;
     d.activeDrag = false;
+    setPressing(false);
 
     const nav = navRef.current;
     if (nav && wasDragging) {
@@ -255,36 +352,45 @@ export function BottomNav({ active, onChange }: Props) {
       }
     }
 
+    // Release swell back to 1.0 with spring bounce
+    phys.current.targetSwell = 1;
+
     if (wasDragging) {
       const finalTab = tabAtClientX(e.clientX);
       setDragging(false);
-      setDragHoverTab(null);
-      setStretchX(1);
-      setStretchY(1);
-      setTravelDir(0);
-      if (finalTab !== active) {
+      setVisualActive(finalTab);
+      if (finalTab !== activeRef.current) {
         onChange(finalTab);
       }
-      const r = measureTab(finalTab);
-      if (r) setBlob(r);
-      if (!reduceMotion.current) {
-        setBump(true);
-        window.setTimeout(() => setBump(false), 320);
+      const bounds = measureTabBounds(finalTab);
+      if (bounds) {
+        phys.current.targetLeft = bounds.left;
+        phys.current.targetRight = bounds.right;
       }
+      // Subtle release bounce impulse
+      phys.current.swellV -= 1.2;
+      startLoop();
+
       window.setTimeout(() => {
         dragRef.current.suppressNextClick = false;
       }, 60);
+    } else {
+      startLoop();
     }
   }
-
-  const origin =
-    travelDir > 0 ? 'left center' : travelDir < 0 ? 'right center' : 'center center';
-  const visualActive = dragging && dragHoverTab ? dragHoverTab : active;
 
   return (
     <nav
       ref={navRef}
-      className={`bottom-nav bottom-nav-7 liquid-dock ${dragging ? 'liquid-dock--dragging' : ''}`}
+      className={[
+        'bottom-nav',
+        'bottom-nav-7',
+        'liquid-dock',
+        dragging ? 'liquid-dock--dragging' : '',
+        pressing ? 'liquid-dock--pressing' : '',
+      ]
+        .filter(Boolean)
+        .join(' ')}
       aria-label="主导航"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
@@ -292,22 +398,15 @@ export function BottomNav({ active, onChange }: Props) {
       onPointerCancel={finishDrag}
     >
       <span
+        ref={blobRef}
         className={[
           'dock-liquid-blob',
-          ready ? 'dock-liquid-blob--ready' : '',
           dragging ? 'dock-liquid-blob--dragging' : '',
-          bump ? 'dock-liquid-blob--bump' : '',
-          stretchX > 1.03 ? 'dock-liquid-blob--morph' : '',
+          pressing ? 'dock-liquid-blob--pressing' : '',
         ]
           .filter(Boolean)
           .join(' ')}
         aria-hidden
-        style={{
-          transform: `translate3d(${blob.left}px, ${blob.top}px, 0) scaleX(${stretchX}) scaleY(${stretchY})`,
-          width: blob.width,
-          height: blob.height,
-          transformOrigin: origin,
-        }}
       />
       {TABS.map((t) => {
         const isCurrent = visualActive === t.id;
@@ -318,9 +417,7 @@ export function BottomNav({ active, onChange }: Props) {
             ref={(el) => {
               btnRefs.current[t.id] = el;
             }}
-            className={`nav-item ${isCurrent ? 'active' : ''} ${
-              isCurrent && bump ? 'nav-item--pop' : ''
-            }`}
+            className={`nav-item ${isCurrent ? 'active' : ''}`}
             onClick={() => {
               if (dragRef.current.suppressNextClick) return;
               onChange(t.id);
