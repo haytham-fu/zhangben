@@ -7,7 +7,7 @@ import {
   isForeignCurrency,
 } from './currency';
 
-const CACHE_MS = 30 * 60 * 1000; // 30 minutes
+const CACHE_MS = 12 * 60 * 60 * 1000; // 12 hours — no frequent background refreshing
 
 export type RateSource = 'live' | 'fixed' | 'fallback';
 
@@ -25,12 +25,18 @@ export interface LiveBundle {
 }
 
 let memCache: LiveBundle | null = null;
+let inflightFetch: Promise<LiveBundle> | null = null;
 
 function fromSettingsCache(settings: Settings): LiveBundle | null {
   const rates = settings.liveRates ?? {};
   const keys = Object.keys(rates).filter(isForeignCurrency);
   if (keys.length === 0 || !settings.liveRatesUpdatedAt) return null;
-  return { rates: { ...rates }, fetchedAt: settings.liveRatesUpdatedAt };
+  const rounded: Partial<Record<ForeignCurrency, number>> = {};
+  for (const k of keys) {
+    const v = rates[k];
+    if (typeof v === 'number' && v > 0) rounded[k] = roundRate(v);
+  }
+  return { rates: rounded, fetchedAt: settings.liveRatesUpdatedAt };
 }
 
 function isFresh(iso: string): boolean {
@@ -39,11 +45,15 @@ function isFresh(iso: string): boolean {
   return Date.now() - t < CACHE_MS;
 }
 
-function roundRate(n: number): number {
-  return Math.round(n * 1000000) / 1000000;
+export function roundRate(n: number): number {
+  return Math.round(n * 1000) / 1000;
 }
 
-/** Invert "foreign per 1 CNY" map into "RMB per 1 foreign". */
+export function formatRate3(n: number): string {
+  return roundRate(n).toFixed(3);
+}
+
+/** Invert "foreign per 1 CNY" map into "RMB per 1 foreign" (3 decimal places). */
 function invertCnyMap(cnyPerForeignInverse: Record<string, number>): Partial<Record<ForeignCurrency, number>> {
   const out: Partial<Record<ForeignCurrency, number>> = {};
   for (const fc of FOREIGN_CURRENCIES) {
@@ -57,53 +67,59 @@ function invertCnyMap(cnyPerForeignInverse: Record<string, number>): Partial<Rec
   return out;
 }
 
-/** Fetch all supported foreign → RMB from free public APIs (no key). */
+/** Fetch all supported foreign → RMB from free public APIs (deduplicated, no key). */
 export async function fetchLiveRates(): Promise<LiveBundle> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10000);
-  try {
-    // Primary: open.er-api.com CNY base → invert
-    const res = await fetch('https://open.er-api.com/v6/latest/CNY', {
-      signal: controller.signal,
-    });
-    if (!res.ok) throw new Error('er-api http');
-    const json = (await res.json()) as { rates?: Record<string, number> };
-    if (!json.rates) throw new Error('er-api parse');
-    const rates = invertCnyMap(json.rates);
-    if (Object.keys(rates).length < 2) throw new Error('er-api sparse');
-    // Fill any missing with defaults so UI always has a number
-    for (const fc of FOREIGN_CURRENCIES) {
-      if (rates[fc] == null) rates[fc] = DEFAULT_FIXED_RATES[fc];
+  if (inflightFetch) return inflightFetch;
+
+  inflightFetch = (async () => {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 10000);
+    try {
+      // Primary: open.er-api.com CNY base → invert
+      const res = await fetch('https://open.er-api.com/v6/latest/CNY', {
+        signal: controller.signal,
+      });
+      if (!res.ok) throw new Error('er-api http');
+      const json = (await res.json()) as { rates?: Record<string, number> };
+      if (!json.rates) throw new Error('er-api parse');
+      const rates = invertCnyMap(json.rates);
+      if (Object.keys(rates).length < 2) throw new Error('er-api sparse');
+      for (const fc of FOREIGN_CURRENCIES) {
+        if (rates[fc] == null) rates[fc] = roundRate(DEFAULT_FIXED_RATES[fc]);
+      }
+      const bundle: LiveBundle = {
+        rates,
+        fetchedAt: new Date().toISOString(),
+      };
+      memCache = bundle;
+      return bundle;
+    } catch {
+      // Fallback CDN currency-api (CNY → foreign units)
+      const res = await fetch(
+        'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.min.json',
+        { signal: controller.signal },
+      );
+      if (!res.ok) throw new Error('cdn http');
+      const json = (await res.json()) as { cny?: Record<string, number> };
+      if (!json.cny) throw new Error('cdn parse');
+      const rates = invertCnyMap(json.cny);
+      if (Object.keys(rates).length < 2) throw new Error('cdn sparse');
+      for (const fc of FOREIGN_CURRENCIES) {
+        if (rates[fc] == null) rates[fc] = roundRate(DEFAULT_FIXED_RATES[fc]);
+      }
+      const bundle: LiveBundle = {
+        rates,
+        fetchedAt: new Date().toISOString(),
+      };
+      memCache = bundle;
+      return bundle;
+    } finally {
+      clearTimeout(timer);
+      inflightFetch = null;
     }
-    const bundle: LiveBundle = {
-      rates,
-      fetchedAt: new Date().toISOString(),
-    };
-    memCache = bundle;
-    return bundle;
-  } catch {
-    // Fallback CDN currency-api (CNY → foreign units)
-    const res = await fetch(
-      'https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@latest/v1/currencies/cny.min.json',
-      { signal: controller.signal },
-    );
-    if (!res.ok) throw new Error('cdn http');
-    const json = (await res.json()) as { cny?: Record<string, number> };
-    if (!json.cny) throw new Error('cdn parse');
-    const rates = invertCnyMap(json.cny);
-    if (Object.keys(rates).length < 2) throw new Error('cdn sparse');
-    for (const fc of FOREIGN_CURRENCIES) {
-      if (rates[fc] == null) rates[fc] = DEFAULT_FIXED_RATES[fc];
-    }
-    const bundle: LiveBundle = {
-      rates,
-      fetchedAt: new Date().toISOString(),
-    };
-    memCache = bundle;
-    return bundle;
-  } finally {
-    clearTimeout(timer);
-  }
+  })();
+
+  return inflightFetch;
 }
 
 export async function resolveRate(
@@ -115,11 +131,11 @@ export async function resolveRate(
   }
 
   if (settings.fxRateMode !== 'live') {
-    const rate = getFixedRate(currency, settings);
+    const rate = roundRate(getFixedRate(currency, settings));
     return {
       rate,
       source: 'fixed',
-      note: `固定汇率 1 ${currency} = ${rate} RMB`,
+      note: `固定汇率 1 ${currency} = ${formatRate3(rate)} RMB`,
     };
   }
 
@@ -135,31 +151,37 @@ export async function resolveRate(
   try {
     const bundle =
       cached && isFresh(cached.fetchedAt) ? cached : await fetchLiveRates();
-    const rate = bundle.rates[currency] ?? getFixedRate(currency, settings);
+    const rate = roundRate(bundle.rates[currency] ?? getFixedRate(currency, settings));
     return {
       rate,
       source: 'live',
-      note: `实时汇率 1 ${currency} = ${rate} RMB`,
+      note: `实时汇率 1 ${currency} = ${formatRate3(rate)} RMB`,
       fetchedAt: bundle.fetchedAt,
     };
   } catch {
-    const rate =
-      cached?.rates[currency] ?? getFixedRate(currency, settings);
+    const rate = roundRate(
+      cached?.rates[currency] ?? getFixedRate(currency, settings),
+    );
     const usingCache = cached?.rates[currency] != null;
     return {
       rate,
       source: 'fallback',
       note: usingCache
-        ? `实时汇率暂不可用，使用缓存 ${rate}（已回退）`
-        : `实时汇率暂不可用，使用固定汇率 ${rate}`,
+        ? `汇率缓存 1 ${currency} = ${formatRate3(rate)} RMB`
+        : `固定汇率 1 ${currency} = ${formatRate3(rate)} RMB`,
       fetchedAt: cached?.fetchedAt,
     };
   }
 }
 
 export function applyLiveBundleToSettings(bundle: LiveBundle): Partial<Settings> {
+  const rounded: Partial<Record<ForeignCurrency, number>> = {};
+  for (const fc of FOREIGN_CURRENCIES) {
+    const v = bundle.rates[fc];
+    if (typeof v === 'number' && v > 0) rounded[fc] = roundRate(v);
+  }
   return {
-    liveRates: { ...bundle.rates },
+    liveRates: rounded,
     liveRatesUpdatedAt: bundle.fetchedAt,
   };
 }
@@ -170,7 +192,7 @@ export function formatLiveRatesSummary(
 ): string {
   const focus = preferred.filter(isForeignCurrency).slice(0, 4);
   const list = (focus.length > 0 ? focus : (['HKD', 'USD'] as ForeignCurrency[])).map(
-    (c) => `1 ${c}=${rates[c] ?? '—'}`,
+    (c) => `1 ${c}=${rates[c] != null ? formatRate3(rates[c]!) : '—'}`,
   );
   return list.join(' · ');
 }

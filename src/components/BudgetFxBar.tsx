@@ -260,7 +260,7 @@ export function BudgetFxBar({ store }: Props) {
                         <span className="bfx-conv-rmb">{formatRmb(Number.isFinite(amt) ? rmb : 0)}</span>
                       </div>
                       <p className="hint bfx-conv-rate">
-                        1 {CURRENCY_META[c].zh} ≈ {rate.toFixed(4)} 人民币
+                        1 {CURRENCY_META[c].zh} ≈ {rate.toFixed(3)} 人民币
                       </p>
                     </div>
                   );

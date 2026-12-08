@@ -16,6 +16,7 @@ import { applyLiveBundleToSettings, fetchLiveRates, resolveRate } from '../utils
 import { PAYMENT_LABEL } from '../utils/payment';
 import { CapacityEstimatePanel } from '../components/CapacityEstimatePanel';
 import { CookFromPantryFlow } from '../components/CookFromPantryFlow';
+import { GroceryPurchaseFlow } from '../components/GroceryPurchaseFlow';
 import { DailyFixedExpenseManager } from '../components/DailyFixedExpenseManager';
 import type { CapUnit } from '../utils/capacityEstimate';
 import {
@@ -38,7 +39,7 @@ interface Props {
 }
 
 type MainTab = 'expense' | 'income' | 'walletTransfer';
-type SubMode = 'main' | 'ocr' | 'topup' | 'cook' | 'fixed';
+type SubMode = 'main' | 'ocr' | 'topup' | 'cook' | 'grocery' | 'fixed';
 
 interface QuickPreset {
   key: string;
@@ -122,6 +123,14 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
       ),
     [categories],
   );
+  const basicExpenseCats = useMemo(
+    () => expenseCats.filter((c) => c.bucket === 'basic'),
+    [expenseCats],
+  );
+  const specialExpenseCats = useMemo(
+    () => expenseCats.filter((c) => c.bucket === 'special'),
+    [expenseCats],
+  );
 
   const incomeCats = useMemo(
     () => categories.filter((c) => c.id.startsWith('income_') || c.id === 'other_basic'),
@@ -190,20 +199,36 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
   }, [successMessage]);
 
   const activeCurrency: Currency = subMode === 'topup' ? 'HKD' : currency;
+  const fixedRateForActive = activeCurrency === 'RMB' ? 1 : settings.fixedRates[activeCurrency];
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
 
   useEffect(() => {
+    if (activeCurrency === 'RMB') {
+      setResolvedRate(1);
+      setRateNote('');
+      setRateLoading(false);
+      return;
+    }
     let cancelled = false;
     (async () => {
       setRateLoading(true);
       try {
-        const r = await resolveRate(activeCurrency, settings);
+        const curSettings = settingsRef.current;
+        const r = await resolveRate(activeCurrency, curSettings);
         if (cancelled) return;
         setResolvedRate(r.rate);
         setRateNote(r.note);
-        if (r.source === 'live' && r.fetchedAt && settings.fxRateMode === 'live') {
+        // Only persist into settings if we actually fetched a newer bundle (prevents infinite loop!)
+        if (
+          r.source === 'live' &&
+          r.fetchedAt &&
+          curSettings.fxRateMode === 'live' &&
+          curSettings.liveRatesUpdatedAt !== r.fetchedAt
+        ) {
           try {
             const bundle = await fetchLiveRates();
-            if (!cancelled) {
+            if (!cancelled && bundle.fetchedAt !== curSettings.liveRatesUpdatedAt) {
               updateSettings(applyLiveBundleToSettings(bundle));
             }
           } catch {
@@ -218,7 +243,7 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeCurrency, settings.fxRateMode, settings.fixedRates, settings.liveRates, subMode]);
+  }, [activeCurrency, settings.fxRateMode, fixedRateForActive, settings.liveRatesUpdatedAt]);
 
   const previewRmb = (() => {
     const n = parseFloat(amount);
@@ -434,6 +459,20 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
     );
   }
 
+  if (subMode === 'grocery') {
+    return (
+      <GroceryPurchaseFlow
+        store={store}
+        onCancel={() => setSubMode('main')}
+        onDone={() => {
+          setSubMode('main');
+          setSuccessMessage('食材已加入冰箱库存');
+          onDone();
+        }}
+      />
+    );
+  }
+
   if (subMode === 'fixed') {
     return <DailyFixedExpenseManager store={store} onBack={() => setSubMode('main')} />;
   }
@@ -475,8 +514,11 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
           ))}
         </div>
 
-        {/* 快捷工具条（1 点直达做饭、定时支出、八达通充值） */}
+        {/* 快捷工具条（1 点直达买菜入库、自己做饭、定时支出、八达通充值） */}
         <div className="quick-tools-row">
+          <button type="button" className="chip chip-sm" onClick={() => setSubMode('grocery')}>
+            🥬 买菜入库
+          </button>
           <button type="button" className="chip chip-sm" onClick={() => setSubMode('cook')}>
             🍳 自己做饭
           </button>
@@ -629,22 +671,68 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
           )
         ) : (
           <>
-            {/* 分类直选网格（免去弹窗来回点） */}
+            {/* 分类直选网格：明确拆分为「基础生活」与「专项支出」两大块 */}
             {subMode !== 'topup' && (
               <div className="section-gap">
-                <div className="cat-grid">
-                  {(mainTab === 'income' ? incomeCats : expenseCats).map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      className={`cat-btn ${categoryId === c.id ? 'active' : ''}`}
-                      onClick={() => setCategoryId(c.id)}
-                    >
-                      <span className="emoji emoji-bubble">{c.icon}</span>
-                      {c.name}
-                    </button>
-                  ))}
-                </div>
+                {mainTab === 'income' ? (
+                  <div className="cat-grid">
+                    {incomeCats.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className={`cat-btn ${categoryId === c.id ? 'active' : ''}`}
+                        onClick={() => setCategoryId(c.id)}
+                      >
+                        <span className="emoji emoji-bubble">{c.icon}</span>
+                        {c.name}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="cat-groups">
+                    <div>
+                      <div className="cat-group-header">
+                        <span className="cat-group-dot is-basic" aria-hidden />
+                        <span>基础生活</span>
+                        <span className="cat-group-sub">计入每日计划与基础预算</span>
+                      </div>
+                      <div className="cat-grid">
+                        {basicExpenseCats.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            className={`cat-btn ${categoryId === c.id ? 'active' : ''}`}
+                            onClick={() => setCategoryId(c.id)}
+                          >
+                            <span className="emoji emoji-bubble">{c.icon}</span>
+                            {c.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div>
+                      <div className="cat-group-header">
+                        <span className="cat-group-dot is-special" aria-hidden />
+                        <span>专项支出</span>
+                        <span className="cat-group-sub">不占每日计划，按月度专项额度计</span>
+                      </div>
+                      <div className="cat-grid">
+                        {specialExpenseCats.map((c) => (
+                          <button
+                            key={c.id}
+                            type="button"
+                            className={`cat-btn is-special-cat ${categoryId === c.id ? 'active' : ''}`}
+                            onClick={() => setCategoryId(c.id)}
+                          >
+                            <span className="emoji emoji-bubble">{c.icon}</span>
+                            {c.name}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 

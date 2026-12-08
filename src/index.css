@@ -3754,7 +3754,7 @@ html[data-palette="lilac"] {
    Apple HIG Redesign + Crystal-Clear Floating Liquid Glass Capsule Dock
    ========================================================================== */
 .app-shell {
-  padding: 14px 14px calc(104px + var(--safe-bottom));
+  padding: 14px 14px calc(118px + var(--safe-bottom));
 }
 
 .app-header {
@@ -4158,14 +4158,14 @@ html[data-palette="lilac"] {
 }
 
 /* ==========================================================================
-   Tactile Press Feedback & Spring Micro-Interactions (iOS Safari + Desktop)
+   Silky Tactile Press Feedback (Zero-Jitter iOS Safari + Desktop)
    ========================================================================== */
 :root {
-  --ease-spring-rebound: cubic-bezier(0.22, 1.4, 0.36, 1);
+  --ease-spring-rebound: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-press-in: cubic-bezier(0.2, 0, 0, 1);
 }
 
-/* Crisp spring rebound on release; ultra-snappy press-in on touch/click */
+/* Smooth compositor-only release; no filter thrashing or overshoot jitter */
 .btn,
 .btn-icon,
 .chip,
@@ -4180,45 +4180,37 @@ html[data-palette="lilac"] {
 .fixed-rule-card,
 .tx-item,
 .ios-row-btn {
+  -webkit-tap-highlight-color: transparent;
   transition:
-    transform 260ms var(--ease-spring-rebound),
-    background-color 140ms ease,
-    border-color 140ms ease,
-    box-shadow 180ms ease,
-    filter 140ms ease,
-    opacity 140ms ease;
+    transform 210ms var(--ease-spring-rebound),
+    background-color 150ms ease,
+    border-color 150ms ease,
+    opacity 150ms ease;
 }
 
-/* Primary & Danger & Hero buttons: distinct press-in + shadow compression + brightness */
 .btn-primary.is-pressed,
 .btn-primary:active:not(:disabled),
 .btn-danger.is-pressed,
 .btn-danger:active:not(:disabled) {
-  transform: scale(0.95);
-  filter: brightness(0.93);
-  box-shadow:
-    inset 0 2px 4px rgba(15, 23, 42, 0.18),
-    0 2px 6px rgba(37, 99, 235, 0.18);
-  transition-duration: 75ms;
+  transform: scale(0.965);
+  opacity: 0.9;
+  transition-duration: 70ms;
   transition-timing-function: var(--ease-press-in);
 }
 
-/* Secondary / Ghost / Icon buttons: translucent glass flash + crisp press-in */
 .btn-secondary.is-pressed,
 .btn-secondary:active:not(:disabled),
 .btn-ghost.is-pressed,
 .btn-ghost:active:not(:disabled),
 .btn-icon.is-pressed,
 .btn-icon:active:not(:disabled) {
-  transform: scale(0.94);
-  background: rgba(191, 219, 254, 0.5);
+  transform: scale(0.96);
+  background-color: rgba(191, 219, 254, 0.52);
   border-color: rgba(147, 197, 253, 0.72);
-  box-shadow: inset 0 1px 3px rgba(37, 99, 235, 0.12);
-  transition-duration: 75ms;
+  transition-duration: 70ms;
   transition-timing-function: var(--ease-press-in);
 }
 
-/* Chips, category tiles, payment tiles, calendar cells, swatches */
 .chip.is-pressed,
 .chip:active:not(:disabled),
 .tx-filter-btn.is-pressed,
@@ -4237,11 +4229,8 @@ html[data-palette="lilac"] {
 .palette-swatch:active,
 .wallet-color-swatch.is-pressed,
 .wallet-color-swatch:active {
-  transform: scale(0.935);
-  filter: brightness(0.95);
-  box-shadow:
-    inset 0 1px 3px rgba(37, 99, 235, 0.14),
-    0 1px 4px rgba(37, 99, 235, 0.08);
+  transform: scale(0.96);
+  opacity: 0.88;
   transition-duration: 70ms;
   transition-timing-function: var(--ease-press-in);
 }
@@ -4424,6 +4413,8 @@ html[data-privacy="true"] .cal-remain {
 
 .preset-scroll {
   display: flex;
+  flex: 1 1 auto;
+  min-width: 0;
   gap: 6px;
   overflow-x: auto;
   padding-bottom: 2px;
@@ -4431,8 +4422,58 @@ html[data-privacy="true"] .cal-remain {
   scrollbar-width: none;
 }
 
+.preset-scroll .chip {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
 .preset-scroll::-webkit-scrollbar {
   display: none;
+}
+
+/* Basic vs Special Category Section Grouping */
+.cat-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cat-group-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px 8px;
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.cat-group-sub {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.cat-group-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.cat-group-dot.is-basic {
+  background: var(--blue-500);
+}
+
+.cat-group-dot.is-special {
+  background: var(--orange-500);
+}
+
+.cat-btn.is-special-cat.active {
+  background: rgba(255, 247, 237, 0.9);
+  border-color: rgba(245, 158, 11, 0.65);
+  color: #b45309;
+  box-shadow: 0 4px 12px rgba(245, 158, 11, 0.14);
 }
 
 /* Hero Amount Input Box */
