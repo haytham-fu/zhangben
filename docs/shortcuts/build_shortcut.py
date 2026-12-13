@@ -56,19 +56,35 @@ def make_uuid() -> str:
     return str(uuid.uuid4()).upper()
 
 
-def ref(output_uuid: str, output_name: str) -> dict:
-    return {
+def ref(output_uuid: str, output_name: str, coerce_text: bool = False) -> dict:
+    d: dict = {
         "OutputName": output_name,
         "OutputUUID": output_uuid,
         "Type": "ActionOutput",
     }
+    if coerce_text:
+        d["Aggrandizements"] = [
+            {
+                "CoercionItemClass": "WFStringContentItem",
+                "Type": "WFCoercionVariableAggrandizement",
+            }
+        ]
+    return d
 
 
-def var_ref(name: str) -> dict:
-    return {
+def var_ref(name: str, coerce_text: bool = False) -> dict:
+    d: dict = {
         "Type": "Variable",
         "VariableName": name,
     }
+    if coerce_text:
+        d["Aggrandizements"] = [
+            {
+                "CoercionItemClass": "WFStringContentItem",
+                "Type": "WFCoercionVariableAggrandizement",
+            }
+        ]
+    return d
 
 
 def token_string(*parts: str | dict) -> dict:
@@ -145,11 +161,13 @@ def build(
     u_parsed_note = make_uuid()
     u_parsed_prompt = make_uuid()
     u_default_cat = make_uuid()
+    u_status_text = make_uuid()
 
     u_has_amt_group = make_uuid()
     u_cat_list_1 = make_uuid()
     u_chosen_cat_1 = make_uuid()
 
+    u_cat_text_1 = make_uuid()
     u_edit_group = make_uuid()
     u_ask_amt = make_uuid()
     u_cur_list = make_uuid()
@@ -157,6 +175,7 @@ def build(
     u_cat_list_2 = make_uuid()
     u_chosen_cat_2 = make_uuid()
 
+    u_cat_text_2 = make_uuid()
     u_grocery_group = make_uuid()
     u_enc_cur = make_uuid()
     u_enc_note = make_uuid()
@@ -326,6 +345,14 @@ def build(
                 },
             },
             set_var_action("cat", ref(u_default_cat, "Text")),
+            # Coerce status dictionary value to explicit Text so WFCondition 99 (Contains) validates cleanly
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_status_text,
+                    "WFTextActionText": token_string(ref(u_parsed_status, "Dictionary Value")),
+                },
+            },
             # If status == "ok": 1-tap category picker showing recognized amount & currency
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
@@ -336,7 +363,7 @@ def build(
                     "WFControlFlowMode": 0,
                     "WFInput": {
                         "Type": "Variable",
-                        "Variable": token_attachment(ref(u_parsed_status, "Dictionary Value")),
+                        "Variable": token_attachment(ref(u_status_text, "Text", coerce_text=True)),
                     },
                 },
             },
@@ -365,6 +392,14 @@ def build(
                     "WFControlFlowMode": 2,
                 },
             },
+            # Coerce cat variable to explicit Text before Contains "修改"
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_cat_text_1,
+                    "WFTextActionText": token_string(var_ref("cat")),
+                },
+            },
             # If cat contains "修改" (user requested edit OR amount was empty): ask amount, currency & category
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
@@ -375,7 +410,7 @@ def build(
                     "WFControlFlowMode": 0,
                     "WFInput": {
                         "Type": "Variable",
-                        "Variable": token_attachment(var_ref("cat")),
+                        "Variable": token_attachment(ref(u_cat_text_1, "Text", coerce_text=True)),
                     },
                 },
             },
@@ -428,6 +463,14 @@ def build(
                     "WFControlFlowMode": 2,
                 },
             },
+            # Coerce cat variable to explicit Text before Contains "买菜"
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_cat_text_2,
+                    "WFTextActionText": token_string(var_ref("cat")),
+                },
+            },
             # If cat contains "买菜": open web grocery flow with recognized params
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
@@ -438,7 +481,7 @@ def build(
                     "WFControlFlowMode": 0,
                     "WFInput": {
                         "Type": "Variable",
-                        "Variable": token_attachment(var_ref("cat")),
+                        "Variable": token_attachment(ref(u_cat_text_2, "Text", coerce_text=True)),
                     },
                 },
             },

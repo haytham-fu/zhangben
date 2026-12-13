@@ -282,6 +282,29 @@ test('worker POST /parse handles HKD typos, bare $, Traditional Chinese, and non
   const cases = [
     {
       rawText: [
+        'J085 TAM\'S SHOP',
+        '-HKD 63.00',
+        '付款方式',
+        '中國銀行（香港）有限公司 ****1257',
+        '訂單金額',
+        'HKD 63.00',
+        'TEA. Point',
+        '+63 A. Point',
+        '商品說明',
+        'J085 TAM\'S SHOP',
+      ].join('\n'),
+      expected: {
+        status: 'ok',
+        found: true,
+        amount: '63.00',
+        currency: 'HKD',
+        paymentMethod: 'alipay',
+        note: 'J085 TAM\'S SHOP',
+      },
+      promptContains: 'HK$63.00',
+    },
+    {
+      rawText: [
         'FLASHGREEN (TAW_058)',
         '-HKD 22.00',
         '成功',

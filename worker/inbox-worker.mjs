@@ -339,13 +339,22 @@ export function extractMerchantNote(rawText) {
   const text = String(rawText ?? '');
   if (!text.trim()) return '';
   const patterns = [
-    /(?:收款方|商户名称|商戶名稱|商户|商戶|商家|商品说明|商品說明|消费商户|消費商戶)(?:\s*[:：]\s*|\s+)([^\n]{2,40})/,
+    /(?:收款方|商户名称|商戶名稱|商户|商戶|商家|商品说明|商品說明|消费商户|消費商戶)(?:[ \t]*[:：][ \t]*|[ \t]+)([^\n]{2,40})/,
     /向\s*([^\s\n]{2,24})\s*(?:付款|支付)/,
   ];
   for (const re of patterns) {
     const m = text.match(re);
     if (m && m[1]) {
       return m[1].trim().slice(0, 40);
+    }
+  }
+  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  for (let i = 0; i + 1 < lines.length; i += 1) {
+    if (/^(?:收款方|商户名称|商戶名稱|商户|商戶|商家|商品说明|商品說明|消费商户|消費商戶)$/.test(lines[i])) {
+      const nextLine = lines[i + 1];
+      if (!/^(?:交易成功時間|交易时间|訂單金額|订单金额|付款方式|備註|备注|交易號碼|交易单号|商戶訂單號)/.test(nextLine)) {
+        return nextLine.slice(0, 40);
+      }
     }
   }
   return '';
