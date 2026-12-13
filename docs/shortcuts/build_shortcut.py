@@ -14,11 +14,24 @@ COMMENT = (
     "\n"
     "1. 建议绑定到：iPhone 设置 → 辅助功能 → 触控 → 轻点背面（两下/三下）\n"
     "   或 操作按钮 / 控制中心。\n"
-    "2. 流程：内存截屏（不污染相册）→ Apple Vision 离线 OCR → 提取金额 → 确认金额并选分类。\n"
+    "2. 流程：内存截屏（不污染相册）→ Apple Vision 离线 OCR → 提取金额 → 确认金额、选币种（支持自动识别 MOP/HKD/RMB 等）与选分类。\n"
     "3. 选「🥬 买菜入库」直接跳转账本网页填写食材详情。\n"
     "4. 选其他类别会静默上报到你的 Cloudflare Worker 队列并弹通知，打开主屏幕 PWA 自动入账。\n"
     "5. 首次导入或更换部署时，请填写前两个文本动作里的 Worker 地址与 Token。"
 )
+
+CURRENCIES = [
+    "🤖 自动识别（从截图判断）",
+    "🇭🇰 港币 HKD",
+    "🇨🇳 人民币 RMB",
+    "🇲🇴 澳门币 MOP",
+    "🇺🇸 美元 USD",
+    "🇪🇺 欧元 EUR",
+    "🇯🇵 日元 JPY",
+    "🇬🇧 英镑 GBP",
+    "🇹🇼 新台币 TWD",
+    "🇸🇬 新加坡元 SGD",
+]
 
 CATEGORIES = [
     "🍜 吃饭",
@@ -91,9 +104,12 @@ def build() -> Path:
     u_first_match = make_uuid()
     u_clean_amt = make_uuid()
     u_ask_amt = make_uuid()
+    u_cur_list = make_uuid()
+    u_chosen_cur = make_uuid()
     u_cat_list = make_uuid()
     u_chosen_cat = make_uuid()
     u_cond_group = make_uuid()
+    u_encoded_cur = make_uuid()
     u_encoded_ocr = make_uuid()
     u_grocery_url = make_uuid()
     u_inbox_url = make_uuid()
@@ -147,12 +163,12 @@ def build() -> Path:
                 "imageFile": token_attachment(ref(u_screenshot, "Screenshot")),
             },
         },
-        # 5: Regex match money amounts
+        # 5: Regex match money amounts across 9 currencies
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.text.match",
             "WFWorkflowActionParameters": {
                 "UUID": u_matches,
-                "WFMatchTextPattern": r"(?:HK\$|HKD|￥|¥|-)\s*[0-9]{1,6}(?:\.[0-9]{1,2})?|[0-9]{1,6}\.[0-9]{2}",
+                "WFMatchTextPattern": r"(?:MOP\$?|HK\$|HKD|NT\$|TWD|US\$|USD|S\$|SGD|RMB|CNY|EUR|GBP|JPY|￥|¥|\$|€|£|-)\s*[0-9]{1,6}(?:\.[0-9]{1,2})?|[0-9]{1,6}\.[0-9]{2}",
                 "text": token_string(ref(u_ocr, "Extracted Text")),
             },
         },
@@ -186,7 +202,24 @@ def build() -> Path:
                 "WFInputType": "Number",
             },
         },
-        # 9: Category list
+        # 9: Currency list
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.list",
+            "WFWorkflowActionParameters": {
+                "UUID": u_cur_list,
+                "WFItems": CURRENCIES,
+            },
+        },
+        # 10: Choose currency
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
+            "WFWorkflowActionParameters": {
+                "UUID": u_chosen_cur,
+                "WFChooseFromListActionPrompt": "选择币种（默认自动识别）",
+                "WFInput": token_attachment(ref(u_cur_list, "List")),
+            },
+        },
+        # 11: Category list
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.list",
             "WFWorkflowActionParameters": {
@@ -194,7 +227,7 @@ def build() -> Path:
                 "WFItems": CATEGORIES,
             },
         },
-        # 10: Choose category
+        # 12: Choose category
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
             "WFWorkflowActionParameters": {
@@ -203,7 +236,7 @@ def build() -> Path:
                 "WFInput": token_attachment(ref(u_cat_list, "List")),
             },
         },
-        # 11: Conditional start — if chosen category contains "买菜"
+        # 13: Conditional start — if chosen category contains "买菜"
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
             "WFWorkflowActionParameters": {
@@ -217,7 +250,16 @@ def build() -> Path:
                 },
             },
         },
-        # 12 (True branch): URL Encode OCR text
+        # 14 (True branch): URL Encode chosen currency
+        {
+            "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
+            "WFWorkflowActionParameters": {
+                "UUID": u_encoded_cur,
+                "WFEncodeMode": "Encode",
+                "WFInput": token_string(ref(u_chosen_cur, "Chosen Item")),
+            },
+        },
+        # 15 (True branch): URL Encode OCR text
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
             "WFWorkflowActionParameters": {
@@ -226,7 +268,7 @@ def build() -> Path:
                 "WFInput": token_string(ref(u_ocr, "Extracted Text")),
             },
         },
-        # 13 (True branch): Build grocery deep-link URL
+        # 16 (True branch): Build grocery deep-link URL
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.url",
             "WFWorkflowActionParameters": {
@@ -234,12 +276,14 @@ def build() -> Path:
                 "WFURLActionURL": token_string(
                     GROCERY_BASE,
                     ref(u_ask_amt, "Provided Input"),
+                    "&currency=",
+                    ref(u_encoded_cur, "URL Encoded Text"),
                     "&text=",
                     ref(u_encoded_ocr, "URL Encoded Text"),
                 ),
             },
         },
-        # 14 (True branch): Open URL to fill grocery details in web app
+        # 17 (True branch): Open URL to fill grocery details in web app
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
             "WFWorkflowActionParameters": {
@@ -247,7 +291,7 @@ def build() -> Path:
                 "WFInput": token_attachment(ref(u_grocery_url, "URL")),
             },
         },
-        # 15: Conditional Otherwise
+        # 18: Conditional Otherwise
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
             "WFWorkflowActionParameters": {
@@ -255,7 +299,7 @@ def build() -> Path:
                 "WFControlFlowMode": 1,
             },
         },
-        # 16 (False branch): Build Worker /inbox URL
+        # 19 (False branch): Build Worker /inbox URL
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.url",
             "WFWorkflowActionParameters": {
@@ -263,7 +307,7 @@ def build() -> Path:
                 "WFURLActionURL": token_string(ref(u_worker_url, "Text"), "/inbox"),
             },
         },
-        # 17 (False branch): POST JSON to Worker /inbox
+        # 20 (False branch): POST JSON to Worker /inbox
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
             "WFWorkflowActionParameters": {
@@ -293,6 +337,11 @@ def build() -> Path:
                             },
                             {
                                 "WFItemType": 0,
+                                "WFKey": token_string("currency"),
+                                "WFValue": token_string(ref(u_chosen_cur, "Chosen Item")),
+                            },
+                            {
+                                "WFItemType": 0,
                                 "WFKey": token_string("category"),
                                 "WFValue": token_string(ref(u_chosen_cat, "Chosen Item")),
                             },
@@ -307,7 +356,7 @@ def build() -> Path:
                 },
             },
         },
-        # 18 (False branch): Extract "message" from JSON response
+        # 21 (False branch): Extract "message" from JSON response
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
             "WFWorkflowActionParameters": {
@@ -316,7 +365,7 @@ def build() -> Path:
                 "WFInput": token_attachment(ref(u_post_resp, "Contents of URL")),
             },
         },
-        # 19 (False branch): Show notification
+        # 22 (False branch): Show notification
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.notification",
             "WFWorkflowActionParameters": {
@@ -326,7 +375,7 @@ def build() -> Path:
                 "WFNotificationActionTitle": "账本已入账",
             },
         },
-        # 20: Conditional End If
+        # 23: Conditional End If
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
             "WFWorkflowActionParameters": {

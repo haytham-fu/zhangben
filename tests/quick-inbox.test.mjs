@@ -189,6 +189,55 @@ test('worker resolveCategory handles special and topup categories correctly', ()
   });
 });
 
+test('worker supports MOP, HKD, RMB and all 9 currencies via OCR auto-detect or explicit label', () => {
+  // 1. MPay / MOP auto-detect even when secondary rate/RMB line appears
+  const dualMop = normalizeInboxPayload({
+    currency: '🤖 自动识别（从截图判断）',
+    category: '🍜 吃饭',
+    rawText: 'MPay 支付成功\n实付 MOP 68.00\n折合人民币约 ¥61.20\n收款方：陈光记烧味',
+  });
+  assert.equal(dualMop.ok, true);
+  assert.equal(dualMop.item.amount, 68);
+  assert.equal(dualMop.item.currency, 'MOP');
+  assert.equal(dualMop.item.note, '陈光记烧味');
+
+  // 2. MOP$ prefix without explicit currency
+  const mopPrefix = normalizeInboxPayload({
+    amount: 'MOP$42.50',
+    category: '☕ 咖啡/奶茶',
+    rawText: '澳門通 Macau Pass',
+  });
+  assert.equal(mopPrefix.ok, true);
+  assert.equal(mopPrefix.item.amount, 42.5);
+  assert.equal(mopPrefix.item.currency, 'MOP');
+
+  // 3. Explicit shortcut currency labels override OCR text
+  const explicitUsd = normalizeInboxPayload({
+    amount: '15.99',
+    currency: '🇺🇸 美元 USD',
+    category: '📅 月度支出',
+    rawText: 'Apple Store receipt',
+  });
+  assert.equal(explicitUsd.ok, true);
+  assert.equal(explicitUsd.item.currency, 'USD');
+
+  const explicitJpy = normalizeInboxPayload({
+    amount: '1280',
+    currency: '🇯🇵 日元 JPY',
+    category: '🍜 吃饭',
+    rawText: 'Tokyo Ramen',
+  });
+  assert.equal(explicitJpy.ok, true);
+  assert.equal(explicitJpy.item.currency, 'JPY');
+
+  // 4. Auto-detect EUR / GBP / TWD / SGD
+  assert.equal(inferCurrency('🤖 自动识别（从截图判断）', '€24.50 Paris Cafe', 'food'), 'EUR');
+  assert.equal(inferCurrency('🤖 自动识别（从截图判断）', '£12.00 London Tube', 'transport'), 'GBP');
+  assert.equal(inferCurrency('🤖 自动识别（从截图判断）', 'NT$150 台灣高鐵', 'transport'), 'TWD');
+  assert.equal(inferCurrency('🤖 自动识别（从截图判断）', 'S$8.50 Grab', 'transport'), 'SGD');
+  assert.equal(inferCurrency('🇲🇴 澳门币 MOP', '支付 ¥10.00', 'food'), 'MOP');
+});
+
 test('deepLink parses grocery and add URLs with offline payment text inference', () => {
   const alipayText = '支付宝支付成功\n实付款 ¥68.40\n收款方：惠康超市\n余额 ¥999.00';
   const parsed = deepLink.parsePaymentText(alipayText);
@@ -196,6 +245,18 @@ test('deepLink parses grocery and add URLs with offline payment text inference',
   assert.equal(parsed.currency, 'RMB');
   assert.equal(parsed.paymentMethod, 'alipay');
   assert.equal(parsed.note, '惠康超市');
+
+  const mopGrocery = deepLink.parseDeepLinkSearch(
+    `?action=grocery&amount=95.50&currency=${encodeURIComponent('🤖 自动识别（从截图判断）')}&text=${encodeURIComponent('MPay 支付成功 MOP 95.50 新苗超市')}`,
+  );
+  assert.equal(mopGrocery.action, 'grocery');
+  assert.equal(mopGrocery.amount, '95.50');
+  assert.equal(mopGrocery.currency, 'MOP');
+
+  const explicitMopGrocery = deepLink.parseDeepLinkSearch(
+    `?action=grocery&amount=95.50&currency=${encodeURIComponent('🇲🇴 澳门币 MOP')}&text=${encodeURIComponent('微信支付 ¥88.00')}`,
+  );
+  assert.equal(explicitMopGrocery.currency, 'MOP');
 
   const groceryPrefill = deepLink.parseDeepLinkSearch(
     `?action=grocery&amount=68.40&text=${encodeURIComponent('HK$68.40 八达通 惠康')}`,
