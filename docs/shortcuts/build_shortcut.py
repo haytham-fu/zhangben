@@ -136,6 +136,7 @@ def build(
     u_ocr = make_uuid()
     u_parse_url = make_uuid()
     u_parse_resp = make_uuid()
+    u_parse_dict = make_uuid()
     u_parsed_amt = make_uuid()
     u_parsed_cur = make_uuid()
     u_parsed_pay = make_uuid()
@@ -160,6 +161,7 @@ def build(
     u_grocery_url = make_uuid()
     u_inbox_url = make_uuid()
     u_post_resp = make_uuid()
+    u_post_dict = make_uuid()
     u_msg = make_uuid()
 
     actions: list[dict] = [
@@ -195,13 +197,13 @@ def build(
             ]
         )
 
-    parse_url_token = (
-        token_string(f"{base_url}/parse")
+    parse_url_val = (
+        f"{base_url}/parse"
         if static_mode
         else token_string(ref(u_parse_url, "URL"))
     )
-    inbox_url_token = (
-        token_string(f"{base_url}/inbox")
+    inbox_url_val = (
+        f"{base_url}/inbox"
         if static_mode
         else token_string(ref(u_inbox_url, "URL"))
     )
@@ -209,6 +211,11 @@ def build(
         token_string(f"Bearer {token}")
         if static_mode
         else token_string("Bearer ", ref(u_token, "Text"))
+    )
+    body_token_val = (
+        token_string(token)
+        if static_mode
+        else token_string(ref(u_token, "Text"))
     )
 
     actions.extend(
@@ -255,10 +262,11 @@ def build(
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
                 "WFWorkflowActionParameters": {
+                    "ShowHeaders": True,
                     "UUID": u_parse_resp,
                     "WFHTTPBodyType": "JSON",
                     "WFHTTPMethod": "POST",
-                    "WFURL": parse_url_token,
+                    "WFURL": parse_url_val,
                     "WFHTTPHeaders": {
                         "Value": {
                             "WFDictionaryFieldValueItems": [
@@ -276,20 +284,32 @@ def build(
                             "WFDictionaryFieldValueItems": [
                                 {
                                     "WFItemType": 0,
+                                    "WFKey": token_string("token"),
+                                    "WFValue": body_token_val,
+                                },
+                                {
+                                    "WFItemType": 0,
                                     "WFKey": token_string("rawText"),
                                     "WFValue": token_string(ref(u_ocr, "Extracted Text")),
-                                }
+                                },
                             ]
                         },
                         "WFSerializationType": "WFDictionaryFieldValue",
                     },
                 },
             },
-            get_dict_key_action(u_parsed_amt, u_parse_resp, "Contents of URL", "amount"),
-            get_dict_key_action(u_parsed_cur, u_parse_resp, "Contents of URL", "currency"),
-            get_dict_key_action(u_parsed_pay, u_parse_resp, "Contents of URL", "paymentMethod"),
-            get_dict_key_action(u_parsed_note, u_parse_resp, "Contents of URL", "note"),
-            get_dict_key_action(u_parsed_prompt, u_parse_resp, "Contents of URL", "prompt"),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.detect.dictionary",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_parse_dict,
+                    "WFInput": token_attachment(ref(u_parse_resp, "Contents of URL")),
+                },
+            },
+            get_dict_key_action(u_parsed_amt, u_parse_dict, "Dictionary", "amount"),
+            get_dict_key_action(u_parsed_cur, u_parse_dict, "Dictionary", "currency"),
+            get_dict_key_action(u_parsed_pay, u_parse_dict, "Dictionary", "paymentMethod"),
+            get_dict_key_action(u_parsed_note, u_parse_dict, "Dictionary", "note"),
+            get_dict_key_action(u_parsed_prompt, u_parse_dict, "Dictionary", "prompt"),
             set_var_action("amt", ref(u_parsed_amt, "Dictionary Value")),
             set_var_action("cur", ref(u_parsed_cur, "Dictionary Value")),
             # Default cat to edit sentinel in case amount is empty
@@ -482,10 +502,11 @@ def build(
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
                 "WFWorkflowActionParameters": {
+                    "ShowHeaders": True,
                     "UUID": u_post_resp,
                     "WFHTTPBodyType": "JSON",
                     "WFHTTPMethod": "POST",
-                    "WFURL": inbox_url_token,
+                    "WFURL": inbox_url_val,
                     "WFHTTPHeaders": {
                         "Value": {
                             "WFDictionaryFieldValueItems": [
@@ -501,6 +522,11 @@ def build(
                     "WFJSONValues": {
                         "Value": {
                             "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("token"),
+                                    "WFValue": body_token_val,
+                                },
                                 {
                                     "WFItemType": 0,
                                     "WFKey": token_string("amount"),
@@ -536,7 +562,14 @@ def build(
                     },
                 },
             },
-            get_dict_key_action(u_msg, u_post_resp, "Contents of URL", "message"),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.detect.dictionary",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_post_dict,
+                    "WFInput": token_attachment(ref(u_post_resp, "Contents of URL")),
+                },
+            },
+            get_dict_key_action(u_msg, u_post_dict, "Dictionary", "message"),
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.notification",
                 "WFWorkflowActionParameters": {

@@ -7,6 +7,8 @@ const CORS_HEADERS = {
 
 const INBOX_PREFIX = 'inbox:';
 const INBOX_TTL_SECONDS = 60 * 60 * 24 * 90;
+const DEBUG_LAST_KEY = 'debug:last';
+const DEBUG_TTL_SECONDS = 60 * 60 * 24;
 
 const CURRENCY_SYMBOLS = {
   RMB: '¥',
@@ -82,6 +84,10 @@ function jsonResponse(payload, status = 200) {
       ...CORS_HEADERS,
     },
   });
+}
+
+function errorResponse(error, status = 400) {
+  return jsonResponse({ ok: false, error, message: `❌ ${error}` }, status);
 }
 
 function stripLeadingEmoji(raw) {
@@ -423,20 +429,35 @@ export function normalizeInboxPayload(body) {
   return { ok: true, item, label: cat.label };
 }
 
-function isAuthorized(request, env) {
+function isAuthorized(request, env, bodyToken = '') {
   const expected = typeof env?.INBOX_TOKEN === 'string' ? env.INBOX_TOKEN.trim() : '';
   if (!expected) {
     return { ok: false, status: 500, error: '服务端未配置 INBOX_TOKEN' };
   }
   const auth = request.headers.get('Authorization') ?? '';
-  if (!auth.startsWith('Bearer ')) {
-    return { ok: false, status: 401, error: '缺少 Bearer Token' };
+  if (auth.startsWith('Bearer ')) {
+    const token = auth.slice(7).trim();
+    if (token === expected) return { ok: true };
   }
-  const token = auth.slice(7).trim();
-  if (token !== expected) {
-    return { ok: false, status: 401, error: 'Token 无效' };
+  if (typeof bodyToken === 'string' && bodyToken.trim() === expected) {
+    return { ok: true };
   }
-  return { ok: true };
+  return {
+    ok: false,
+    status: 401,
+    error: auth || bodyToken ? 'Token 无效' : '缺少 Bearer Token',
+  };
+}
+
+async function saveDebugTrace(env, trace) {
+  if (!env?.INBOX_KV) return;
+  try {
+    await env.INBOX_KV.put(DEBUG_LAST_KEY, JSON.stringify(trace), {
+      expirationTtl: DEBUG_TTL_SECONDS,
+    });
+  } catch {
+    /* ignore diagnostic write failure */
+  }
 }
 
 export default {
@@ -452,56 +473,109 @@ export default {
       return jsonResponse({ ok: true });
     }
 
-    if (path !== '/parse' && path !== '/inbox' && path !== '/inbox/ack') {
-      return jsonResponse({ ok: false, error: 'Not Found' }, 404);
+    if (path !== '/parse' && path !== '/inbox' && path !== '/inbox/ack' && path !== '/debug') {
+      return errorResponse('Not Found', 404);
+    }
+
+    if (request.method === 'POST') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return errorResponse('请求体不是有效 JSON', 400);
+      }
+
+      const auth = isAuthorized(request, env, typeof body?.token === 'string' ? body.token : '');
+      if (!auth.ok) {
+        return errorResponse(auth.error, auth.status);
+      }
+
+      if (path === '/parse') {
+        const rawText = typeof body?.rawText === 'string' ? body.rawText : '';
+        const result = parseReceiptPayload(rawText);
+        await saveDebugTrace(env, {
+          path: '/parse',
+          at: new Date().toISOString(),
+          status: 200,
+          rawTextLen: rawText.length,
+          rawTextPreview: rawText.slice(0, 120),
+          found: result.found,
+          amount: result.amount,
+          currency: result.currency,
+          paymentMethod: result.paymentMethod,
+        });
+        return jsonResponse({ ok: true, ...result });
+      }
+
+      if (!env?.INBOX_KV) {
+        return errorResponse('服务端未绑定 INBOX_KV', 500);
+      }
+
+      if (path === '/inbox') {
+        const normalized = normalizeInboxPayload(body);
+        if (!normalized.ok) {
+          await saveDebugTrace(env, {
+            path: '/inbox',
+            at: new Date().toISOString(),
+            status: 400,
+            error: normalized.error,
+            rawTextLen: typeof body?.rawText === 'string' ? body.rawText.length : 0,
+            rawTextPreview: typeof body?.rawText === 'string' ? body.rawText.slice(0, 120) : '',
+            found: false,
+            amount: body?.amount ?? '',
+            currency: body?.currency ?? '',
+            paymentMethod: body?.paymentMethod ?? '',
+          });
+          return errorResponse(normalized.error, 400);
+        }
+
+        const { item, label } = normalized;
+        await env.INBOX_KV.put(`${INBOX_PREFIX}${item.id}`, JSON.stringify(item), {
+          metadata: item,
+          expirationTtl: INBOX_TTL_SECONDS,
+        });
+        await saveDebugTrace(env, {
+          path: '/inbox',
+          at: new Date().toISOString(),
+          status: 200,
+          rawTextLen: typeof body?.rawText === 'string' ? body.rawText.length : 0,
+          rawTextPreview: typeof body?.rawText === 'string' ? body.rawText.slice(0, 120) : '',
+          found: true,
+          amount: String(item.amount),
+          currency: item.currency,
+          paymentMethod: item.paymentMethod,
+        });
+
+        const symbol = CURRENCY_SYMBOLS[item.currency] ?? '';
+        return jsonResponse({
+          ok: true,
+          id: item.id,
+          item,
+          message: `已入账：${label} ${symbol}${item.amount.toFixed(2)}`,
+        });
+      }
+
+      if (path === '/inbox/ack') {
+        const ids = Array.isArray(body?.ids)
+          ? [...new Set(body.ids.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))].slice(0, 100)
+          : [];
+        await Promise.all(ids.map((id) => env.INBOX_KV.delete(`${INBOX_PREFIX}${id}`)));
+        return jsonResponse({ ok: true, acked: ids.length });
+      }
     }
 
     const auth = isAuthorized(request, env);
     if (!auth.ok) {
-      return jsonResponse({ ok: false, error: auth.error }, auth.status);
-    }
-
-    if (request.method === 'POST' && path === '/parse') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
-      }
-      const result = parseReceiptPayload(body?.rawText);
-      return jsonResponse({ ok: true, ...result });
+      return errorResponse(auth.error, auth.status);
     }
 
     if (!env?.INBOX_KV) {
-      return jsonResponse({ ok: false, error: '服务端未绑定 INBOX_KV' }, 500);
+      return errorResponse('服务端未绑定 INBOX_KV', 500);
     }
 
-    if (request.method === 'POST' && path === '/inbox') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
-      }
-
-      const normalized = normalizeInboxPayload(body);
-      if (!normalized.ok) {
-        return jsonResponse({ ok: false, error: normalized.error }, 400);
-      }
-
-      const { item, label } = normalized;
-      await env.INBOX_KV.put(`${INBOX_PREFIX}${item.id}`, JSON.stringify(item), {
-        metadata: item,
-        expirationTtl: INBOX_TTL_SECONDS,
-      });
-
-      const symbol = CURRENCY_SYMBOLS[item.currency] ?? '';
-      return jsonResponse({
-        ok: true,
-        id: item.id,
-        item,
-        message: `已入账：${label} ${symbol}${item.amount.toFixed(2)}`,
-      });
+    if (request.method === 'GET' && path === '/debug') {
+      const last = await env.INBOX_KV.get(DEBUG_LAST_KEY, 'json');
+      return jsonResponse({ ok: true, last: last ?? null });
     }
 
     if (request.method === 'GET' && path === '/inbox') {
@@ -524,20 +598,6 @@ export default {
       return jsonResponse({ ok: true, items });
     }
 
-    if (request.method === 'POST' && path === '/inbox/ack') {
-      let body;
-      try {
-        body = await request.json();
-      } catch {
-        return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
-      }
-      const ids = Array.isArray(body?.ids)
-        ? [...new Set(body.ids.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))].slice(0, 100)
-        : [];
-      await Promise.all(ids.map((id) => env.INBOX_KV.delete(`${INBOX_PREFIX}${id}`)));
-      return jsonResponse({ ok: true, acked: ids.length });
-    }
-
-    return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
+    return errorResponse('Method Not Allowed', 405);
   },
 };

@@ -171,7 +171,8 @@ test('worker parses WeChat/Alipay/Octopus OCR receipts accurately and ack delete
   );
   assert.equal(ackRes.status, 200);
   assert.deepEqual(await ackRes.json(), { ok: true, acked: 1 });
-  assert.equal(kv._raw.size, 0);
+  const remainingInbox = [...kv._raw.keys()].filter((k) => k.startsWith('inbox:'));
+  assert.equal(remainingInbox.length, 0);
 });
 
 test('worker resolveCategory handles special and topup categories correctly', () => {
@@ -250,6 +251,33 @@ test('worker POST /parse handles HKD typos, bare $, Traditional Chinese, and non
     env,
   );
   assert.equal(unauthRes.status, 401);
+  const unauthJson = await unauthRes.json();
+  assert.match(unauthJson.message, /^❌ /);
+
+  // body.token auth (when iOS Shortcuts omits Authorization header)
+  const bodyTokenParse = await worker.fetch(
+    new Request('https://example.com/parse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ token: 'parse-secret', rawText: 'AlipayHK $19.80' }),
+    }),
+    env,
+  );
+  assert.equal(bodyTokenParse.status, 200);
+  const bodyTokenJson = await bodyTokenParse.json();
+  assert.equal(bodyTokenJson.amount, '19.80');
+  assert.equal(bodyTokenJson.currency, 'HKD');
+
+  const debugRes = await worker.fetch(
+    new Request('https://example.com/debug', {
+      headers: { Authorization: 'Bearer parse-secret' },
+    }),
+    env,
+  );
+  assert.equal(debugRes.status, 200);
+  const debugJson = await debugRes.json();
+  assert.equal(debugJson.last.path, '/parse');
+  assert.equal(debugJson.last.amount, '19.80');
 
   const cases = [
     {
