@@ -44,8 +44,16 @@ interface DraftItem {
   mealsManual: boolean;
 }
 
+export interface GroceryPrefill {
+  amount?: string;
+  currency?: Currency;
+  paymentMethod?: PaymentMethod;
+  note?: string;
+}
+
 interface Props {
   store: Store;
+  initialPrefill?: GroceryPrefill | null;
   onCancel: () => void;
   onDone: () => void;
 }
@@ -56,7 +64,7 @@ function nextKey() {
   return `g-${draftKey}`;
 }
 
-function emptyDraft(kind: GroceryKind, name: string): DraftItem {
+function emptyDraft(kind: GroceryKind, name: string, currency: Currency = 'RMB'): DraftItem {
   const profile = kind === 'seasoning' ? findProductProfile(name) : null;
   const unit = profile ? defaultUnit(profile) : '瓶';
   let meals = kind === 'seasoning' ? 0 : 1;
@@ -69,7 +77,7 @@ function emptyDraft(kind: GroceryKind, name: string): DraftItem {
     kind,
     name,
     cost: 0,
-    currency: 'RMB',
+    currency,
     meals,
     capacityRaw: kind === 'seasoning' ? '1' : '',
     capacityUnit: unit,
@@ -77,16 +85,25 @@ function emptyDraft(kind: GroceryKind, name: string): DraftItem {
   };
 }
 
-export function GroceryPurchaseFlow({ store, onCancel, onDone }: Props) {
+export function GroceryPurchaseFlow({ store, initialPrefill = null, onCancel, onDone }: Props) {
   const { todayStr, wallets, addGroceryPurchase } = store;
+  const defaultCurrency: Currency = initialPrefill?.currency ?? 'RMB';
+  const receiptTotal = (() => {
+    const n = Number.parseFloat(initialPrefill?.amount ?? '');
+    return Number.isFinite(n) && n > 0 ? roundMoney(n) : null;
+  })();
   const [step, setStep] = useState<'items' | 'payment' | 'summary'>('items');
   const [date, setDate] = useState(todayStr);
   const [aaHalf, setAaHalf] = useState(false);
   const [customName, setCustomName] = useState('');
   const [items, setItems] = useState<DraftItem[]>([]);
-  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('other');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>(
+    initialPrefill?.paymentMethod && initialPrefill.paymentMethod !== 'none'
+      ? initialPrefill.paymentMethod
+      : 'other',
+  );
   const [walletId, setWalletId] = useState<string | null>(null);
-  const [note, setNote] = useState('');
+  const [note, setNote] = useState(initialPrefill?.note ?? '');
   const [payOpen, setPayOpen] = useState(false);
   const [backfillOpen, setBackfillOpen] = useState(false);
   const savingRef = useRef(false);
@@ -98,7 +115,7 @@ export function GroceryPurchaseFlow({ store, onCancel, onDone }: Props) {
       name?.trim() ||
       GROCERY_KIND_OPTIONS.find((k) => k.kind === kind)?.label ||
       '食材';
-    setItems((prev) => [...prev, emptyDraft(kind, label)]);
+    setItems((prev) => [...prev, emptyDraft(kind, label, defaultCurrency)]);
   }
 
   function addCustom() {
@@ -112,7 +129,15 @@ export function GroceryPurchaseFlow({ store, onCancel, onDone }: Props) {
   }
 
   function addSeasoningNamed(name: string) {
-    setItems((prev) => [...prev, emptyDraft('seasoning', name)]);
+    setItems((prev) => [...prev, emptyDraft('seasoning', name, defaultCurrency)]);
+  }
+
+  function fillReceiptToFirstItem() {
+    if (receiptTotal == null) return;
+    setItems((prev) => {
+      if (prev.length === 0) return [Object.assign(emptyDraft('veg', '买菜', defaultCurrency), { cost: receiptTotal })];
+      return prev.map((it, idx) => (idx === 0 ? { ...it, cost: receiptTotal, currency: defaultCurrency } : it));
+    });
   }
 
   function updateItem(key: string, patch: Partial<DraftItem>) {
@@ -233,6 +258,27 @@ export function GroceryPurchaseFlow({ store, onCancel, onDone }: Props) {
 
         {step === 'items' && (
           <>
+            {receiptTotal != null && (
+              <div className="migration-banner" role="status" style={{ marginBottom: 12 }}>
+                <span>
+                  截屏识别总额：{CURRENCY_META[defaultCurrency]?.symbol ?? ''}
+                  {receiptTotal.toFixed(2)}（{defaultCurrency}）
+                  {(() => {
+                    const grossSum = roundMoney(
+                      items.reduce((sum, it) => sum + (Number.isFinite(it.cost) && it.cost > 0 ? it.cost : 0), 0),
+                    );
+                    const unallocated = roundMoney(receiptTotal - grossSum);
+                    return items.length > 0
+                      ? ` · 已填 ${grossSum.toFixed(2)} · 待分配 ${unallocated.toFixed(2)}`
+                      : ' · 请点选下方食材拆分或一键填入';
+                  })()}
+                </span>
+                <button type="button" onClick={fillReceiptToFirstItem}>
+                  {items.length > 0 ? '一键填入首项' : '直接填入'}
+                </button>
+              </div>
+            )}
+
             <div className="field">
               <label>日期</label>
               <input type="date" value={date} onChange={(e) => setDate(e.target.value)} />

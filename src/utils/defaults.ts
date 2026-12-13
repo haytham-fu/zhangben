@@ -41,6 +41,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lastSyncUrl: null,
   autoPullSync: false,
   knownDevices: [],
+  quickInboxUrl: null,
+  quickInboxToken: null,
 };
 
 export const DEFAULT_CATEGORIES: Category[] = [

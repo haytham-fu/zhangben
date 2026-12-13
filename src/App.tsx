@@ -11,6 +11,7 @@ import { TransactionList } from './pages/TransactionList';
 import { WalletsPage } from './pages/Wallets';
 import { PantryPanel } from './components/PantryPanel';
 import { consumeDeepLinkFromLocation, type DeepLinkAddPrefill } from './utils/deepLink';
+import { ackQuickInbox, fetchQuickInbox } from './utils/quickInbox';
 import { consumePairCodeFromLocation, fetchSyncPackFromUrl } from './utils/sync';
 
 export default function App() {
@@ -28,6 +29,9 @@ export default function App() {
     store.settings.bgMotion ?? 'dynamic',
   );
   const autoPullDone = useRef(false);
+  const inboxPullingRef = useRef(false);
+  const inboxLastPullAtRef = useRef(0);
+  const [inboxSyncToast, setInboxSyncToast] = useState('');
 
   useEffect(() => {
     setStandalone(
@@ -76,6 +80,61 @@ export default function App() {
       cancelled = true;
     };
   }, [store.settings.autoPullSync, store.settings.lastSyncUrl, store]);
+
+  const {
+    settings: { quickInboxUrl, quickInboxToken },
+    importQuickInboxItems,
+  } = store;
+
+  useEffect(() => {
+    const url = quickInboxUrl?.trim();
+    const token = quickInboxToken?.trim();
+    if (!url || !token) return;
+
+    let cancelled = false;
+    const pullInbox = async () => {
+      if (inboxPullingRef.current) return;
+      const now = Date.now();
+      if (now - inboxLastPullAtRef.current < 15_000) return;
+      inboxPullingRef.current = true;
+      inboxLastPullAtRef.current = now;
+      try {
+        const items = await fetchQuickInbox(url, token);
+        if (cancelled || items.length === 0) return;
+        const { addedCount, ackIds } = importQuickInboxItems(items);
+        if (ackIds.length > 0) {
+          void ackQuickInbox(url, token, ackIds).catch(() => {
+            /* best-effort cleanup */
+          });
+        }
+        if (addedCount > 0 && !cancelled) {
+          setInboxSyncToast(`已同步 ${addedCount} 笔快捷指令记账`);
+        }
+      } catch {
+        /* silent — user can test/pull manually in 设置 → 快捷指令入账 */
+      } finally {
+        inboxPullingRef.current = false;
+      }
+    };
+
+    void pullInbox();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void pullInbox();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [quickInboxUrl, quickInboxToken, importQuickInboxItems]);
+
+  useEffect(() => {
+    if (!inboxSyncToast) return;
+    const timer = window.setTimeout(() => setInboxSyncToast(''), 3500);
+    return () => window.clearTimeout(timer);
+  }, [inboxSyncToast]);
 
   const [privacyMode, setPrivacyMode] = useState(false);
 
@@ -127,6 +186,13 @@ export default function App() {
         <div className="migration-banner storage-warning" role="alert">
           <span>本机保存失败。请立即导出备份，暂时不要关闭页面。</span>
           <button type="button" onClick={() => setTab('settings')}>导出备份</button>
+        </div>
+      )}
+
+      {inboxSyncToast && (
+        <div className="migration-banner" role="status">
+          <span>✓ {inboxSyncToast}</span>
+          <button type="button" onClick={() => setTab('list')}>查看流水</button>
         </div>
       )}
 

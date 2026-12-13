@@ -265,6 +265,14 @@ export function normalizeSettings(raw: unknown): Settings {
         : null,
     autoPullSync: partial.autoPullSync === true,
     knownDevices: normalizePairedDevices(partial.knownDevices),
+    quickInboxUrl:
+      typeof partial.quickInboxUrl === 'string' && partial.quickInboxUrl.trim()
+        ? partial.quickInboxUrl.trim().slice(0, 500)
+        : null,
+    quickInboxToken:
+      typeof partial.quickInboxToken === 'string' && partial.quickInboxToken.trim()
+        ? partial.quickInboxToken.trim().slice(0, 200)
+        : null,
   };
 }
 

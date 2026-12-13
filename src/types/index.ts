@@ -291,6 +291,10 @@ export interface Settings {
   autoPullSync?: boolean;
   /** Devices seen in sync packs (id + name + lastSyncAt). */
   knownDevices?: PairedDevice[];
+  /** Cloudflare Worker base URL for shortcut quick-inbox queue. */
+  quickInboxUrl?: string | null;
+  /** Bearer token for shortcut quick-inbox queue. */
+  quickInboxToken?: string | null;
 }
 
 export interface AppState {

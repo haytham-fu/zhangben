@@ -1,60 +1,240 @@
-import type { Currency } from '../types';
+import type { Currency, PaymentMethod } from '../types';
 import { ALL_CURRENCIES, isCurrency } from './currency';
 
 export interface DeepLinkAddPrefill {
+  action: 'add' | 'grocery';
   amount: string;
   currency: Currency;
+  categoryId?: string;
+  paymentMethod?: PaymentMethod;
   note: string;
+}
+
+export interface ParsedPaymentText {
+  amount: string | null;
+  currency: Currency;
+  paymentMethod: PaymentMethod;
+  note: string;
+}
+
+const VALID_PAYMENTS = new Set<PaymentMethod>([
+  'octopus',
+  'wechat',
+  'alipay',
+  'bank',
+  'credit',
+  'other',
+  'none',
+]);
+
+const CATEGORY_ALIASES = new Map<string, string>([
+  ['food', 'food'],
+  ['吃饭', 'food'],
+  ['餐饮', 'food'],
+  ['coffee', 'coffee'],
+  ['咖啡', 'coffee'],
+  ['奶茶', 'coffee'],
+  ['咖啡/奶茶', 'coffee'],
+  ['transport', 'transport'],
+  ['交通', 'transport'],
+  ['laundry', 'laundry'],
+  ['洗衣', 'laundry'],
+  ['ac', 'ac'],
+  ['空调', 'ac'],
+  ['communications', 'communications'],
+  ['通讯费', 'communications'],
+  ['membership', 'membership'],
+  ['月度支出', 'membership'],
+  ['sundries', 'sundries'],
+  ['日用品', 'sundries'],
+  ['furniture', 'furniture'],
+  ['家具电器', 'furniture'],
+  ['hobbies', 'hobbies'],
+  ['爱好/模型', 'hobbies'],
+  ['octopus_topup', 'octopus_topup'],
+  ['八达通充值', 'octopus_topup'],
+  ['other_basic', 'other_basic'],
+  ['其他基础', 'other_basic'],
+  ['other_special', 'other_special'],
+  ['其他专项', 'other_special'],
+]);
+
+function inferCurrencyFromText(text: string): Currency {
+  if (/HK\$|HKD|港幣|港币|八达通|八達通|Octopus/i.test(text)) return 'HKD';
+  if (/MOP\$|澳門幣|澳门币/i.test(text)) return 'MOP';
+  if (/NT\$|TWD|新台幣|新台币/i.test(text)) return 'TWD';
+  if (/USD|美元/i.test(text)) return 'USD';
+  if (/EUR|€|欧元|歐元/i.test(text)) return 'EUR';
+  if (/JPY|日元|日圓/i.test(text)) return 'JPY';
+  if (/GBP|£|英镑|英鎊/i.test(text)) return 'GBP';
+  if (/S\$|SGD|新币|新加坡元/i.test(text)) return 'SGD';
+  return 'RMB';
+}
+
+function inferPaymentFromText(text: string): PaymentMethod {
+  if (/八达通|八達通|octopus/i.test(text)) return 'octopus';
+  if (/微信支付|零钱通|零钱|WeChat\s*Pay|财付通/i.test(text)) return 'wechat';
+  if (/支付宝|Alipay|花呗|余额宝/i.test(text)) return 'alipay';
+  if (/信用卡|Credit\s*Card|Visa|Mastercard|Apple\s*Pay|Amex/i.test(text)) return 'credit';
+  if (/银行卡|储蓄卡|借记卡|转数快|FPS|银联/i.test(text)) return 'bank';
+  return 'other';
+}
+
+function extractNoteFromText(text: string): string {
+  const patterns = [
+    /(?:收款方|商户名称|商户|商家|商品说明|消费商户)\s*[:：]\s*([^\n]{2,40})/,
+    /向\s*([^\s\n]{2,24})\s*(?:付款|支付)/,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m?.[1]) return m[1].trim().slice(0, 40);
+  }
+  return '';
+}
+
+/** Smart receipt OCR parser (WeChat/Alipay/Octopus), skipping dates/times/order numbers/balances. */
+export function parsePaymentText(text: string): ParsedPaymentText {
+  const raw = String(text ?? '');
+  const lines = raw
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const candidates: { amountStr: string; score: number; order: number }[] = [];
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const isBalanceLine =
+      /(?:余额|餘額|可用额度|剩余|balance)/i.test(line) &&
+      !/(?:实付|实付款|付款金额|支付金额|消费金额)/.test(line);
+    if (isBalanceLine) continue;
+
+    const hasPayKeyword =
+      /(?:实付|实付款|付款金额|支付金额|消费金额|应付|总计|合計|合计|支付成功|交易成功|已支付|扣除)/.test(
+        line,
+      );
+    const prevHasPayKeyword =
+      i > 0 && /(?:实付|实付款|付款金额|支付金额|消费金额|应付|支付成功|交易成功)/.test(lines[i - 1]);
+
+    const re =
+      /(?:(HK\$|HKD|MOP\$|NT\$|S\$|￥|¥|\$|€|£)\s*)?([+-]?)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{1,2}))?(?!\d)(?:\s*(元|港幣|港币))?/gi;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(line)) !== null) {
+      const prefix = m[1] || '';
+      const sign = m[2] || '';
+      const intPart = m[3].replace(/,/g, '');
+      const decPart = m[4];
+      const suffix = m[5] || '';
+      const amountStr = decPart != null ? `${intPart}.${decPart}` : intPart;
+      const value = Number(amountStr);
+      if (!Number.isFinite(value) || value <= 0 || value > 999999) continue;
+
+      const beforeChar = m.index > 0 ? line[m.index - 1] : '';
+      const afterChar = line[m.index + m[0].length] ?? '';
+      if (beforeChar === ':' || afterChar === ':' || beforeChar === '%' || afterChar === '%') {
+        continue;
+      }
+      if ((beforeChar === '-' || beforeChar === '/') && !sign && !prefix) continue;
+      if (!prefix && !suffix && intPart.length >= 8) continue;
+      if (!prefix && !suffix && decPart == null && value >= 1900 && value <= 2099) continue;
+      if (!prefix && !suffix && decPart == null && intPart.length >= 5) continue;
+
+      let score = 0;
+      if (prefix) score += 35;
+      if (suffix) score += 20;
+      if (sign === '-') score += 25;
+      if (decPart != null && decPart.length === 2) score += 25;
+      if (hasPayKeyword) score += 40;
+      else if (prevHasPayKeyword) score += 25;
+      if (line.trim() === m[0].trim()) score += 15;
+      if (/(?:优惠|立减|折扣|满减)/.test(line)) score -= 25;
+
+      candidates.push({ amountStr, score, order: candidates.length });
+    }
+  }
+
+  candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+
+  return {
+    amount: candidates[0]?.amountStr ?? null,
+    currency: inferCurrencyFromText(raw),
+    paymentMethod: inferPaymentFromText(raw),
+    note: extractNoteFromText(raw),
+  };
 }
 
 /** First money-like number in OCR / raw text (e.g. HK$12.34, ¥8, 12.5). */
 export function parseFirstMoneyAmount(text: string): string | null {
-  const re =
-    /(?:HK\$|HKD|￥|¥|\$|€|£|NT\$|MOP\$|S\$)?\s*(\d{1,6}(?:\.\d{1,2})?)\s*(?:元|港幣|港币)?/gi;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text)) !== null) {
-    const value = parseFloat(m[1]);
-    if (Number.isNaN(value) || value <= 0 || value > 999999) continue;
-    // Skip bare years mistaken as amounts
-    if (value >= 2000 && value <= 2099 && !m[1].includes('.')) continue;
-    return m[1];
-  }
-  return null;
+  return parsePaymentText(text).amount;
 }
 
-function parseCurrency(raw: string | null): Currency {
-  if (!raw) return 'RMB';
+function parseCurrency(raw: string | null): Currency | null {
+  if (!raw) return null;
   const u = raw.trim().toUpperCase();
   if (u === 'CNY' || u === 'CNH') return 'RMB';
   if (isCurrency(u)) return u;
-  return 'RMB';
+  return null;
+}
+
+function parseCategoryId(raw: string | null): string | undefined {
+  if (!raw) return undefined;
+  const cleaned = raw
+    .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, '')
+    .trim();
+  if (!cleaned) return undefined;
+  return CATEGORY_ALIASES.get(cleaned) ?? CATEGORY_ALIASES.get(cleaned.toLowerCase());
+}
+
+function parsePaymentMethod(raw: string | null): PaymentMethod | undefined {
+  if (!raw) return undefined;
+  const norm = raw.trim().toLowerCase() as PaymentMethod;
+  return VALID_PAYMENTS.has(norm) ? norm : undefined;
 }
 
 /**
- * Read Shortcuts / deep-link query from current URL.
- * Supports: ?action=add&amount=&currency=&note=&text=
- * If amount missing, parse first money-like number from text=.
+ * Parse Shortcuts / deep-link query params from search string.
+ * Supports: ?action=add|grocery&amount=&currency=&category=&payment=&note=&text=
+ */
+export function parseDeepLinkSearch(search: string): DeepLinkAddPrefill | null {
+  const params = new URLSearchParams(search);
+  const action = params.get('action');
+  if (action !== 'add' && action !== 'grocery') return null;
+
+  const text = params.get('text') ?? '';
+  const parsedText = text ? parsePaymentText(text) : null;
+
+  let amount = (params.get('amount') ?? '').trim().replace(/[^\d.]/g, '');
+  if (!amount && parsedText?.amount) {
+    amount = parsedText.amount;
+  }
+
+  const currency = parseCurrency(params.get('currency')) ?? parsedText?.currency ?? 'RMB';
+  const categoryId = parseCategoryId(params.get('category'));
+  const paymentMethod = parsePaymentMethod(params.get('payment')) ?? parsedText?.paymentMethod;
+  const note = (params.get('note') ?? '').trim() || parsedText?.note || '';
+
+  return {
+    action,
+    amount,
+    currency,
+    categoryId,
+    paymentMethod,
+    note,
+  };
+}
+
+/**
+ * Read Shortcuts / deep-link query from current URL and clear search params.
  */
 export function consumeDeepLinkFromLocation(): DeepLinkAddPrefill | null {
   if (typeof window === 'undefined') return null;
-  const params = new URLSearchParams(window.location.search);
-  const action = params.get('action');
-  if (action !== 'add') return null;
+  const prefill = parseDeepLinkSearch(window.location.search);
+  if (!prefill) return null;
 
-  let amount = (params.get('amount') ?? '').trim();
-  const text = params.get('text') ?? '';
-  if (!amount && text) {
-    amount = parseFirstMoneyAmount(text) ?? '';
-  }
-  const currency = parseCurrency(params.get('currency'));
-  const note = (params.get('note') ?? '').trim();
-
-  // Clear query so refresh does not re-trigger
   const url = new URL(window.location.href);
   url.search = '';
   window.history.replaceState({}, '', url.pathname + url.hash);
-
-  return { amount, currency, note };
+  return prefill;
 }
 
 export { ALL_CURRENCIES };

@@ -16,7 +16,7 @@ import { applyLiveBundleToSettings, fetchLiveRates, resolveRate } from '../utils
 import { PAYMENT_LABEL } from '../utils/payment';
 import { CapacityEstimatePanel } from '../components/CapacityEstimatePanel';
 import { CookFromPantryFlow } from '../components/CookFromPantryFlow';
-import { GroceryPurchaseFlow } from '../components/GroceryPurchaseFlow';
+import { GroceryPurchaseFlow, type GroceryPrefill } from '../components/GroceryPurchaseFlow';
 import { DailyFixedExpenseManager } from '../components/DailyFixedExpenseManager';
 import type { CapUnit } from '../utils/capacityEstimate';
 import {
@@ -79,6 +79,7 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('other');
   const [walletId, setWalletId] = useState<string | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
+  const [groceryPrefill, setGroceryPrefill] = useState<GroceryPrefill | null>(null);
 
   const [transferTargetId, setTransferTargetId] = useState<string | null>(null);
   const [transferSource, setTransferSource] = useState<WalletTransferSource>('total');
@@ -303,11 +304,30 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
 
   useEffect(() => {
     if (!deepLink) return;
+    if (deepLink.action === 'grocery') {
+      setMainTab('expense');
+      setGroceryPrefill({
+        amount: deepLink.amount,
+        currency: deepLink.currency,
+        paymentMethod: deepLink.paymentMethod,
+        note: deepLink.note,
+      });
+      setSubMode('grocery');
+      onDeepLinkConsumed?.();
+      return;
+    }
+    setGroceryPrefill(null);
     setSubMode('main');
     setMainTab('expense');
     setCurrency(deepLink.currency ?? 'RMB');
     setAmount(deepLink.amount ?? '');
     setNote(deepLink.note ?? '');
+    if (deepLink.categoryId && expenseCats.some((c) => c.id === deepLink.categoryId)) {
+      setCategoryId(deepLink.categoryId);
+    }
+    if (deepLink.paymentMethod && deepLink.paymentMethod !== 'none') {
+      setPaymentMethod(deepLink.paymentMethod);
+    }
     setDate(todayStr);
     onDeepLinkConsumed?.();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -463,8 +483,13 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
     return (
       <GroceryPurchaseFlow
         store={store}
-        onCancel={() => setSubMode('main')}
+        initialPrefill={groceryPrefill}
+        onCancel={() => {
+          setGroceryPrefill(null);
+          setSubMode('main');
+        }}
         onDone={() => {
+          setGroceryPrefill(null);
           setSubMode('main');
           setSuccessMessage('食材已加入冰箱库存');
           onDone();

@@ -24,6 +24,7 @@ import { monthBasicUsed, monthSpecialUsed, dayNetBasic, getDailyPlanAmount, isBu
 import { localDateStr, localMonthKey, normalizeTxDate } from '../utils/dates';
 import { mergeProfileSettings, mergeProfileTransactions, type LedgerProfilePack } from '../utils/profile';
 import { mergeSyncIntoLocal, type SyncImportMode } from '../utils/sync';
+import { mergeQuickInboxIntoState, type QuickInboxItem } from '../utils/quickInbox';
 import { materializeDailyFixed } from '../utils/dailyFixed';
 import { getDayBudgetStatus, getMonthVacationSummary } from '../utils/vacation';
 import {
@@ -774,6 +775,19 @@ export function useStore() {
     [],
   );
 
+  const importQuickInboxItems = useCallback(
+    (items: QuickInboxItem[]): { addedCount: number; ackIds: string[] } => {
+      let result = { addedCount: 0, ackIds: [] as string[] };
+      setState((s) => {
+        const merged = mergeQuickInboxIntoState(s, items);
+        result = { addedCount: merged.addedCount, ackIds: merged.ackIds };
+        return merged.state;
+      });
+      return result;
+    },
+    [],
+  );
+
   return {
     state,
     storageError,
@@ -806,6 +820,7 @@ export function useStore() {
     replaceState,
     applyProfilePack,
     applySyncPack,
+    importQuickInboxItems,
     resetAll,
   };
 }

@@ -1,0 +1,378 @@
+const CORS_HEADERS = {
+  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type, Authorization',
+  'Cache-Control': 'no-store',
+};
+
+const INBOX_PREFIX = 'inbox:';
+const INBOX_TTL_SECONDS = 60 * 60 * 24 * 90;
+
+const CURRENCY_SYMBOLS = {
+  RMB: '¥',
+  HKD: 'HK$',
+  USD: '$',
+  EUR: '€',
+  JPY: '¥',
+  GBP: '£',
+  TWD: 'NT$',
+  MOP: 'MOP$',
+  SGD: 'S$',
+};
+
+const CATEGORY_MAP = new Map([
+  ['food', { categoryId: 'food', bucket: 'basic', kind: 'normal', label: '吃饭' }],
+  ['吃饭', { categoryId: 'food', bucket: 'basic', kind: 'normal', label: '吃饭' }],
+  ['餐饮', { categoryId: 'food', bucket: 'basic', kind: 'normal', label: '吃饭' }],
+  ['coffee', { categoryId: 'coffee', bucket: 'basic', kind: 'normal', label: '咖啡/奶茶' }],
+  ['咖啡', { categoryId: 'coffee', bucket: 'basic', kind: 'normal', label: '咖啡/奶茶' }],
+  ['奶茶', { categoryId: 'coffee', bucket: 'basic', kind: 'normal', label: '咖啡/奶茶' }],
+  ['咖啡/奶茶', { categoryId: 'coffee', bucket: 'basic', kind: 'normal', label: '咖啡/奶茶' }],
+  ['transport', { categoryId: 'transport', bucket: 'basic', kind: 'normal', label: '交通' }],
+  ['交通', { categoryId: 'transport', bucket: 'basic', kind: 'normal', label: '交通' }],
+  ['laundry', { categoryId: 'laundry', bucket: 'basic', kind: 'normal', label: '洗衣' }],
+  ['洗衣', { categoryId: 'laundry', bucket: 'basic', kind: 'normal', label: '洗衣' }],
+  ['ac', { categoryId: 'ac', bucket: 'basic', kind: 'normal', label: '空调' }],
+  ['空调', { categoryId: 'ac', bucket: 'basic', kind: 'normal', label: '空调' }],
+  ['communications', { categoryId: 'communications', bucket: 'basic', kind: 'normal', label: '通讯费' }],
+  ['通讯费', { categoryId: 'communications', bucket: 'basic', kind: 'normal', label: '通讯费' }],
+  ['话费', { categoryId: 'communications', bucket: 'basic', kind: 'normal', label: '通讯费' }],
+  ['membership', { categoryId: 'membership', bucket: 'special', kind: 'normal', label: '月度支出' }],
+  ['月度支出', { categoryId: 'membership', bucket: 'special', kind: 'normal', label: '月度支出' }],
+  ['会员', { categoryId: 'membership', bucket: 'special', kind: 'normal', label: '月度支出' }],
+  ['sundries', { categoryId: 'sundries', bucket: 'special', kind: 'normal', label: '日用品' }],
+  ['日用品', { categoryId: 'sundries', bucket: 'special', kind: 'normal', label: '日用品' }],
+  ['furniture', { categoryId: 'furniture', bucket: 'special', kind: 'normal', label: '家具电器' }],
+  ['家具电器', { categoryId: 'furniture', bucket: 'special', kind: 'normal', label: '家具电器' }],
+  ['hobbies', { categoryId: 'hobbies', bucket: 'special', kind: 'normal', label: '爱好/模型' }],
+  ['爱好/模型', { categoryId: 'hobbies', bucket: 'special', kind: 'normal', label: '爱好/模型' }],
+  ['爱好', { categoryId: 'hobbies', bucket: 'special', kind: 'normal', label: '爱好/模型' }],
+  ['模型', { categoryId: 'hobbies', bucket: 'special', kind: 'normal', label: '爱好/模型' }],
+  ['octopus_topup', { categoryId: 'octopus_topup', bucket: 'basic', kind: 'topup', label: '八达通充值' }],
+  ['八达通充值', { categoryId: 'octopus_topup', bucket: 'basic', kind: 'topup', label: '八达通充值' }],
+  ['other_basic', { categoryId: 'other_basic', bucket: 'basic', kind: 'normal', label: '其他基础' }],
+  ['其他基础', { categoryId: 'other_basic', bucket: 'basic', kind: 'normal', label: '其他基础' }],
+  ['other_special', { categoryId: 'other_special', bucket: 'special', kind: 'normal', label: '其他专项' }],
+  ['其他专项', { categoryId: 'other_special', bucket: 'special', kind: 'normal', label: '其他专项' }],
+]);
+
+const VALID_CURRENCIES = new Set(['RMB', 'HKD', 'USD', 'EUR', 'JPY', 'GBP', 'TWD', 'MOP', 'SGD']);
+const VALID_PAYMENTS = new Set(['octopus', 'wechat', 'alipay', 'bank', 'credit', 'other', 'none']);
+
+function jsonResponse(payload, status = 200) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'Content-Type': 'application/json; charset=utf-8',
+      ...CORS_HEADERS,
+    },
+  });
+}
+
+function stripLeadingEmoji(raw) {
+  return String(raw ?? '')
+    .replace(/^[\p{Extended_Pictographic}\uFE0F\u200D\s]+/gu, '')
+    .trim();
+}
+
+export function roundMoney(n) {
+  return Math.round(n * 100) / 100;
+}
+
+export function shanghaiDateStr(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Shanghai',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(date);
+  const year = parts.find((p) => p.type === 'year')?.value ?? '1970';
+  const month = parts.find((p) => p.type === 'month')?.value ?? '01';
+  const day = parts.find((p) => p.type === 'day')?.value ?? '01';
+  return `${year}-${month}-${day}`;
+}
+
+export function resolveCategory(rawCategory) {
+  const cleaned = stripLeadingEmoji(rawCategory);
+  if (!cleaned) {
+    return CATEGORY_MAP.get('other_basic');
+  }
+  const direct = CATEGORY_MAP.get(cleaned) ?? CATEGORY_MAP.get(cleaned.toLowerCase());
+  if (direct) return direct;
+
+  for (const [key, value] of CATEGORY_MAP.entries()) {
+    if (cleaned.includes(key)) return value;
+  }
+  return CATEGORY_MAP.get('other_basic');
+}
+
+function parseAmountCandidate(raw) {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 && raw <= 999999 ? roundMoney(raw) : null;
+  }
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.replace(/[,，\s]/g, '').replace(/^(?:HK\$|HKD|MOP\$|NT\$|S\$|RMB|CNY|CNH|[¥￥$€£+-])+/i, '').replace(/[元港幣港币]+$/i, '');
+  if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(cleaned)) return null;
+  const num = Number(cleaned);
+  return Number.isFinite(num) && num > 0 && num <= 999999 ? roundMoney(num) : null;
+}
+
+export function parseReceiptAmount(rawText) {
+  const text = String(rawText ?? '');
+  if (!text.trim()) return null;
+
+  const lines = text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const candidates = [];
+
+  for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
+    const line = lines[lineIdx];
+    const isBalanceLine = /(?:余额|餘額|可用额度|剩余|balance)/i.test(line) && !/(?:实付|实付款|付款金额|支付金额|消费金额)/i.test(line);
+    if (isBalanceLine) continue;
+
+    const hasPayKeyword = /(?:实付|实付款|付款金额|支付金额|消费金额|应付|总计|合計|合计|支付成功|交易成功|已支付|扣除)/.test(line);
+    const prevHasPayKeyword = lineIdx > 0 && /(?:实付|实付款|付款金额|支付金额|消费金额|应付|支付成功|交易成功)/.test(lines[lineIdx - 1]);
+
+    const re = /(?:(HK\$|HKD|MOP\$|NT\$|S\$|￥|¥|\$|€|£)\s*)?([+-]?)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{1,2}))?(?!\d)(?:\s*(元|港幣|港币))?/gi;
+    let m;
+    while ((m = re.exec(line)) !== null) {
+      const prefix = m[1] || '';
+      const sign = m[2] || '';
+      const intPart = m[3].replace(/,/g, '');
+      const decPart = m[4];
+      const suffix = m[5] || '';
+      const fullNumStr = decPart != null ? `${intPart}.${decPart}` : intPart;
+      const value = Number(fullNumStr);
+      if (!Number.isFinite(value) || value <= 0 || value > 999999) continue;
+
+      const beforeChar = m.index > 0 ? line[m.index - 1] : '';
+      const afterChar = line[m.index + m[0].length] ?? '';
+
+      // Skip timestamps like 12:34 or dates like 2026-12-12
+      if (beforeChar === ':' || afterChar === ':' || afterChar === '%' || beforeChar === '%') continue;
+      if ((beforeChar === '-' || beforeChar === '/') && !sign && !prefix) continue;
+      if (!prefix && !suffix && intPart.length >= 8) continue; // long order IDs
+      if (!prefix && !suffix && decPart == null && value >= 1900 && value <= 2099) continue; // bare year
+      if (!prefix && !suffix && decPart == null && intPart.length >= 5) continue; // ambiguous large ints without currency
+
+      let score = 0;
+      if (prefix) score += 35;
+      if (suffix) score += 20;
+      if (sign === '-') score += 25;
+      if (decPart != null && decPart.length === 2) score += 25;
+      if (hasPayKeyword) score += 40;
+      else if (prevHasPayKeyword) score += 25;
+      if (line.trim() === m[0].trim()) score += 15;
+      if (/(?:优惠|立减|折扣|满减)/.test(line)) score -= 25;
+
+      candidates.push({ value: roundMoney(value), score, order: candidates.length });
+    }
+  }
+
+  if (candidates.length === 0) return null;
+  candidates.sort((a, b) => b.score - a.score || a.order - b.order);
+  return candidates[0].value;
+}
+
+export function inferCurrency(rawCurrency, rawText, categoryId) {
+  if (typeof rawCurrency === 'string') {
+    const upper = rawCurrency.trim().toUpperCase();
+    if (upper === 'CNY' || upper === 'CNH') return 'RMB';
+    if (VALID_CURRENCIES.has(upper)) return upper;
+  }
+  if (categoryId === 'octopus_topup') return 'HKD';
+  const text = String(rawText ?? '');
+  if (/HK\$|HKD|港幣|港币|八达通|八達通|Octopus/i.test(text)) return 'HKD';
+  if (/MOP\$|澳門幣|澳门币/i.test(text)) return 'MOP';
+  if (/NT\$|TWD|新台幣|新台币/i.test(text)) return 'TWD';
+  if (/USD|美元/i.test(text)) return 'USD';
+  if (/EUR|€|欧元|歐元/i.test(text)) return 'EUR';
+  if (/JPY|日元|日圓/i.test(text)) return 'JPY';
+  if (/GBP|£|英镑|英鎊/i.test(text)) return 'GBP';
+  if (/S\$|SGD|新币|新加坡元/i.test(text)) return 'SGD';
+  return 'RMB';
+}
+
+export function inferPaymentMethod(rawPayment, rawText, categoryId) {
+  if (typeof rawPayment === 'string') {
+    const norm = rawPayment.trim().toLowerCase();
+    if (VALID_PAYMENTS.has(norm)) return norm;
+  }
+  if (categoryId === 'octopus_topup') return 'octopus';
+  const text = String(rawText ?? '');
+  if (/八达通|八達通|octopus/i.test(text)) return 'octopus';
+  if (/微信支付|零钱通|零钱|WeChat\s*Pay|财付通/i.test(text)) return 'wechat';
+  if (/支付宝|Alipay|花呗|余额宝/i.test(text)) return 'alipay';
+  if (/信用卡|Credit\s*Card|Visa|Mastercard|Apple\s*Pay|Amex/i.test(text)) return 'credit';
+  if (/银行卡|储蓄卡|借记卡|转数快|FPS|银联/i.test(text)) return 'bank';
+  return 'other';
+}
+
+export function extractMerchantNote(rawText) {
+  const text = String(rawText ?? '');
+  if (!text.trim()) return '';
+  const patterns = [
+    /(?:收款方|商户名称|商户|商家|商品说明|消费商户)\s*[:：]\s*([^\n]{2,40})/,
+    /向\s*([^\s\n]{2,24})\s*(?:付款|支付)/,
+  ];
+  for (const re of patterns) {
+    const m = text.match(re);
+    if (m && m[1]) {
+      return m[1].trim().slice(0, 40);
+    }
+  }
+  return '';
+}
+
+export function normalizeInboxPayload(body) {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { ok: false, error: '请求体必须是 JSON 对象' };
+  }
+  const cat = resolveCategory(body.categoryId ?? body.category);
+  const rawText = typeof body.rawText === 'string' ? body.rawText.slice(0, 4000) : '';
+
+  const amount =
+    parseAmountCandidate(body.amount) ??
+    parseReceiptAmount(rawText);
+
+  if (amount == null || !(amount > 0 && amount <= 999999)) {
+    return { ok: false, error: '未识别到有效金额' };
+  }
+
+  const currency = inferCurrency(body.currency, rawText, cat.categoryId);
+  const paymentMethod = inferPaymentMethod(body.paymentMethod, rawText, cat.categoryId);
+  const date =
+    typeof body.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
+      ? body.date.trim()
+      : shanghaiDateStr();
+  const explicitNote = typeof body.note === 'string' ? body.note.trim().slice(0, 80) : '';
+  const note = explicitNote || extractMerchantNote(rawText);
+  const rawId = typeof body.id === 'string' ? body.id.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 64) : '';
+  const id = rawId || crypto.randomUUID();
+
+  const item = {
+    id,
+    date,
+    amount,
+    currency,
+    categoryId: cat.categoryId,
+    bucket: cat.bucket,
+    kind: cat.kind,
+    paymentMethod,
+    note,
+    createdAt: new Date().toISOString(),
+  };
+
+  return { ok: true, item, label: cat.label };
+}
+
+function isAuthorized(request, env) {
+  const expected = typeof env?.INBOX_TOKEN === 'string' ? env.INBOX_TOKEN.trim() : '';
+  if (!expected) {
+    return { ok: false, status: 500, error: '服务端未配置 INBOX_TOKEN' };
+  }
+  const auth = request.headers.get('Authorization') ?? '';
+  if (!auth.startsWith('Bearer ')) {
+    return { ok: false, status: 401, error: '缺少 Bearer Token' };
+  }
+  const token = auth.slice(7).trim();
+  if (token !== expected) {
+    return { ok: false, status: 401, error: 'Token 无效' };
+  }
+  return { ok: true };
+}
+
+export default {
+  async fetch(request, env) {
+    if (request.method === 'OPTIONS') {
+      return new Response(null, { status: 204, headers: CORS_HEADERS });
+    }
+
+    const url = new URL(request.url);
+    const path = url.pathname.replace(/\/+$/, '') || '/';
+
+    if (request.method === 'GET' && path === '/health') {
+      return jsonResponse({ ok: true });
+    }
+
+    if (path !== '/inbox' && path !== '/inbox/ack') {
+      return jsonResponse({ ok: false, error: 'Not Found' }, 404);
+    }
+
+    const auth = isAuthorized(request, env);
+    if (!auth.ok) {
+      return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    }
+
+    if (!env?.INBOX_KV) {
+      return jsonResponse({ ok: false, error: '服务端未绑定 INBOX_KV' }, 500);
+    }
+
+    if (request.method === 'POST' && path === '/inbox') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
+      }
+
+      const normalized = normalizeInboxPayload(body);
+      if (!normalized.ok) {
+        return jsonResponse({ ok: false, error: normalized.error }, 400);
+      }
+
+      const { item, label } = normalized;
+      await env.INBOX_KV.put(`${INBOX_PREFIX}${item.id}`, JSON.stringify(item), {
+        metadata: item,
+        expirationTtl: INBOX_TTL_SECONDS,
+      });
+
+      const symbol = CURRENCY_SYMBOLS[item.currency] ?? '';
+      return jsonResponse({
+        ok: true,
+        id: item.id,
+        item,
+        message: `已入账：${label} ${symbol}${item.amount.toFixed(2)}`,
+      });
+    }
+
+    if (request.method === 'GET' && path === '/inbox') {
+      const items = [];
+      let cursor;
+      do {
+        const page = await env.INBOX_KV.list({ prefix: INBOX_PREFIX, cursor });
+        for (const key of page.keys) {
+          if (key.metadata && typeof key.metadata === 'object') {
+            items.push(key.metadata);
+          } else {
+            const val = await env.INBOX_KV.get(key.name, 'json');
+            if (val && typeof val === 'object') items.push(val);
+          }
+        }
+        cursor = page.list_complete ? undefined : page.cursor;
+      } while (cursor);
+
+      items.sort((a, b) => String(b.createdAt ?? '').localeCompare(String(a.createdAt ?? '')));
+      return jsonResponse({ ok: true, items });
+    }
+
+    if (request.method === 'POST' && path === '/inbox/ack') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
+      }
+      const ids = Array.isArray(body?.ids)
+        ? [...new Set(body.ids.filter((id) => typeof id === 'string' && id.trim()).map((id) => id.trim()))].slice(0, 100)
+        : [];
+      await Promise.all(ids.map((id) => env.INBOX_KV.delete(`${INBOX_PREFIX}${id}`)));
+      return jsonResponse({ ok: true, acked: ids.length });
+    }
+
+    return jsonResponse({ ok: false, error: 'Method Not Allowed' }, 405);
+  },
+};

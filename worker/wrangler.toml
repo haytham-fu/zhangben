@@ -1,0 +1,11 @@
+name = "zhangben-quick-inbox"
+main = "inbox-worker.mjs"
+compatibility_date = "2026-01-01"
+
+# 1. 创建 KV 命名空间：npx wrangler kv namespace create INBOX_KV
+# 2. 将输出的 id 填入下方并取消注释：
+# [[kv_namespaces]]
+# binding = "INBOX_KV"
+# id = "YOUR_KV_NAMESPACE_ID"
+
+# 3. 设置访问密钥：npx wrangler secret put INBOX_TOKEN

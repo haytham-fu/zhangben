@@ -13,6 +13,12 @@ import {
 } from '../utils/profile';
 import { exportJson, importJson } from '../utils/storage';
 import {
+  ackQuickInbox,
+  fetchQuickInbox,
+  normalizeInboxBaseUrl,
+  testQuickInboxConnection,
+} from '../utils/quickInbox';
+import {
   buildSyncPackJson,
   consumePairCodeFromLocation,
   fetchSyncPackFromUrl,
@@ -43,7 +49,7 @@ const PALETTE_META: readonly [ThemePalette, string, string, string][] = [
   ['lilac', '丁香', '#c4b5fd', '#ede9fe'],
 ];
 
-type OpenPanel = 'plan' | 'appearance' | 'sync' | 'backup' | 'profile' | null;
+type OpenPanel = 'plan' | 'appearance' | 'sync' | 'shortcut' | 'backup' | 'profile' | null;
 
 export function SettingsPage({ store }: Props) {
   const {
@@ -53,6 +59,7 @@ export function SettingsPage({ store }: Props) {
     replaceState,
     applyProfilePack,
     applySyncPack,
+    importQuickInboxItems,
     resetAll,
     state,
   } = store;
@@ -73,6 +80,11 @@ export function SettingsPage({ store }: Props) {
   const [syncUrlDraft, setSyncUrlDraft] = useState(settings.lastSyncUrl ?? '');
   const [importMode, setImportMode] = useState<SyncImportMode>('merge');
   const [pendingPair, setPendingPair] = useState<string | null>(null);
+  const [inboxUrlDraft, setInboxUrlDraft] = useState(settings.quickInboxUrl ?? '');
+  const [inboxTokenDraft, setInboxTokenDraft] = useState(settings.quickInboxToken ?? '');
+  const [showInboxToken, setShowInboxToken] = useState(false);
+  const [inboxBusy, setInboxBusy] = useState(false);
+  const [inboxMsg, setInboxMsg] = useState('');
 
   // Ultra-simple vacation state: pick leave + return dates -> auto-saves immediately
   const [vacLeave, setVacLeave] = useState('');
@@ -85,6 +97,7 @@ export function SettingsPage({ store }: Props) {
   const dp = settings.dailyPlan;
   const planOn = settings.dailyPlanCompareEnabled === true;
   const linked = Boolean(settings.linkCode);
+  const shortcutConfigured = Boolean(settings.quickInboxUrl?.trim() && settings.quickInboxToken?.trim());
   const vacationPeriods = settings.vacationPeriods ?? [];
 
   const togglePanel = (key: Exclude<OpenPanel, null>) =>
@@ -93,6 +106,14 @@ export function SettingsPage({ store }: Props) {
   useEffect(() => {
     setSyncUrlDraft(settings.lastSyncUrl ?? '');
   }, [settings.lastSyncUrl]);
+
+  useEffect(() => {
+    setInboxUrlDraft(settings.quickInboxUrl ?? '');
+  }, [settings.quickInboxUrl]);
+
+  useEffect(() => {
+    setInboxTokenDraft(settings.quickInboxToken ?? '');
+  }, [settings.quickInboxToken]);
 
   useEffect(() => {
     let code = consumePairCodeFromLocation();
@@ -942,6 +963,137 @@ export function SettingsPage({ store }: Props) {
               </button>
             )}
             {syncMsg && <p className="hint section-gap">{syncMsg}</p>}
+          </div>
+        )}
+
+        <button
+          type="button"
+          className="ios-row ios-row-btn"
+          aria-expanded={openPanel === 'shortcut'}
+          onClick={() => togglePanel('shortcut')}
+        >
+          <div className="ios-row-text">
+            <span className="ios-row-title">快捷指令入账</span>
+          </div>
+          <span className="ios-row-value">{shortcutConfigured ? '已连接' : '未配置'}</span>
+          <span className={`ios-row-chevron ${openPanel === 'shortcut' ? 'open' : ''}`}>›</span>
+        </button>
+        {openPanel === 'shortcut' && (
+          <div className="ios-row-panel">
+            <p className="hint" style={{ marginTop: 0 }}>
+              配合 iPhone 轻点背面/操作按钮截屏快记：普通类别后台静默入账，打开主屏幕 PWA 或网页时自动拉取；选「买菜」直接跳入买菜填详情。
+            </p>
+            <div className="field section-gap">
+              <label>中转服务地址（Worker URL）</label>
+              <input
+                type="url"
+                placeholder="https://zhangben-quick-inbox.xxx.workers.dev"
+                value={inboxUrlDraft}
+                onChange={(e) => setInboxUrlDraft(e.target.value)}
+                onBlur={() => {
+                  const v = inboxUrlDraft.trim();
+                  if (!v) {
+                    if (settings.quickInboxUrl) updateSettings({ quickInboxUrl: null });
+                    return;
+                  }
+                  try {
+                    const clean = normalizeInboxBaseUrl(v);
+                    setInboxUrlDraft(clean);
+                    if (clean !== settings.quickInboxUrl) updateSettings({ quickInboxUrl: clean });
+                  } catch {
+                    if (v !== (settings.quickInboxUrl ?? '')) updateSettings({ quickInboxUrl: v });
+                  }
+                }}
+              />
+            </div>
+            <div className="field">
+              <label>访问密钥（Token）</label>
+              <div className="row-2" style={{ alignItems: 'center' }}>
+                <input
+                  type={showInboxToken ? 'text' : 'password'}
+                  placeholder="在 Worker 环境变量设置的 INBOX_TOKEN"
+                  value={inboxTokenDraft}
+                  onChange={(e) => setInboxTokenDraft(e.target.value)}
+                  onBlur={() => {
+                    const v = inboxTokenDraft.trim();
+                    if (v !== (settings.quickInboxToken ?? '')) {
+                      updateSettings({ quickInboxToken: v || null });
+                    }
+                  }}
+                />
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  onClick={() => setShowInboxToken((v) => !v)}
+                >
+                  {showInboxToken ? '隐藏' : '显示'}
+                </button>
+              </div>
+            </div>
+            <div className="row-2 section-gap">
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={inboxBusy}
+                onClick={async () => {
+                  setInboxBusy(true);
+                  setInboxMsg('');
+                  try {
+                    const cleanUrl = normalizeInboxBaseUrl(inboxUrlDraft);
+                    const cleanToken = inboxTokenDraft.trim();
+                    if (!cleanToken) throw new Error('请先填写访问密钥（Token）');
+                    updateSettings({ quickInboxUrl: cleanUrl, quickInboxToken: cleanToken });
+                    const { pendingCount } = await testQuickInboxConnection(cleanUrl, cleanToken);
+                    setInboxMsg(`连接成功：云端当前有 ${pendingCount} 笔待同步记录`);
+                  } catch (err) {
+                    setInboxMsg(err instanceof Error ? err.message : '连接失败');
+                  } finally {
+                    setInboxBusy(false);
+                  }
+                }}
+              >
+                {inboxBusy ? '测试中…' : '测试连接'}
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                disabled={inboxBusy}
+                onClick={async () => {
+                  setInboxBusy(true);
+                  setInboxMsg('');
+                  try {
+                    const cleanUrl = normalizeInboxBaseUrl(inboxUrlDraft);
+                    const cleanToken = inboxTokenDraft.trim();
+                    if (!cleanToken) throw new Error('请先填写访问密钥（Token）');
+                    updateSettings({ quickInboxUrl: cleanUrl, quickInboxToken: cleanToken });
+                    const items = await fetchQuickInbox(cleanUrl, cleanToken);
+                    if (items.length === 0) {
+                      setInboxMsg('暂无待拉取记录');
+                      return;
+                    }
+                    const { addedCount, ackIds } = importQuickInboxItems(items);
+                    if (ackIds.length > 0) {
+                      await ackQuickInbox(cleanUrl, cleanToken, ackIds);
+                    }
+                    setInboxMsg(
+                      addedCount > 0
+                        ? `已拉取并入账 ${addedCount} 笔记录`
+                        : '记录已存在，已清理云端队列',
+                    );
+                  } catch (err) {
+                    setInboxMsg(err instanceof Error ? err.message : '拉取失败');
+                  } finally {
+                    setInboxBusy(false);
+                  }
+                }}
+              >
+                {inboxBusy ? '拉取中…' : '立即拉取'}
+              </button>
+            </div>
+            {inboxMsg && <p className="hint section-gap">{inboxMsg}</p>}
+            <p className="hint section-gap">
+              部署参考仓库 <code>worker/README.md</code>；手机导入 <code>docs/shortcuts/账本截屏快记-已签名.shortcut</code> 并绑定「轻点背面」或「操作按钮」。
+            </p>
           </div>
         )}
 
