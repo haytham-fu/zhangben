@@ -2,6 +2,7 @@
 """Build 账本截屏快记.shortcut (unsigned) using pure Python stdlib plistlib."""
 from __future__ import annotations
 
+import argparse
 import plistlib
 import uuid
 from pathlib import Path
@@ -10,18 +11,16 @@ HERE = Path(__file__).resolve().parent
 GROCERY_BASE = "https://haytham-fu.github.io/zhangben/?action=grocery&amount="
 
 COMMENT = (
-    "【账本截屏快记】使用说明\n"
+    "【账本截屏快记】一键智能版\n"
     "\n"
     "1. 建议绑定到：iPhone 设置 → 辅助功能 → 触控 → 轻点背面（两下/三下）\n"
     "   或 操作按钮 / 控制中心。\n"
-    "2. 流程：内存截屏（不污染相册）→ Apple Vision 离线 OCR → 提取金额 → 确认金额、选币种（支持自动识别 MOP/HKD/RMB 等）与选分类。\n"
-    "3. 选「🥬 买菜入库」直接跳转账本网页填写食材详情。\n"
-    "4. 选其他类别会静默上报到你的 Cloudflare Worker 队列并弹通知，打开主屏幕 PWA 自动入账。\n"
-    "5. 首次导入或更换部署时，请填写前两个文本动作里的 Worker 地址与 Token。"
+    "2. 流程：内存截屏 → Apple 离线 OCR → 云端智能识别金额与币种（支持 HKD/MOP/RMB 等）→ 仅弹出一次类别选择，点选即后台静默入账！\n"
+    "3. 若想微调金额或币种，在列表里点「✏️ 修改金额或币种」即可。\n"
+    "4. 如需彻底告别反复弹窗，请在 iPhone「设置 → App → 快捷指令 → 高级」开启「允许共享大量数据」，首次弹窗点「始终允许」。"
 )
 
 CURRENCIES = [
-    "🤖 自动识别（从截图判断）",
     "🇭🇰 港币 HKD",
     "🇨🇳 人民币 RMB",
     "🇲🇴 澳门币 MOP",
@@ -50,20 +49,26 @@ CATEGORIES = [
     "📦 其他专项",
 ]
 
+CATEGORIES_WITH_EDIT = [*CATEGORIES, "✏️ 修改金额或币种"]
+
 
 def make_uuid() -> str:
     return str(uuid.uuid4()).upper()
 
 
-def ref(output_uuid: str, output_name: str, extra: dict | None = None) -> dict:
-    val = {
+def ref(output_uuid: str, output_name: str) -> dict:
+    return {
         "OutputName": output_name,
         "OutputUUID": output_uuid,
         "Type": "ActionOutput",
     }
-    if extra:
-        val.update(extra)
-    return val
+
+
+def var_ref(name: str) -> dict:
+    return {
+        "Type": "Variable",
+        "VariableName": name,
+    }
 
 
 def token_string(*parts: str | dict) -> dict:
@@ -95,28 +100,69 @@ def token_attachment(ref_dict: dict) -> dict:
     }
 
 
-def build() -> Path:
+def set_var_action(name: str, val_ref: dict) -> dict:
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.setvariable",
+        "WFWorkflowActionParameters": {
+            "UUID": make_uuid(),
+            "WFInput": token_attachment(val_ref),
+            "WFVariableName": name,
+        },
+    }
+
+
+def get_dict_key_action(out_uuid: str, dict_uuid: str, dict_output_name: str, key: str) -> dict:
+    return {
+        "WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
+        "WFWorkflowActionParameters": {
+            "UUID": out_uuid,
+            "WFDictionaryKey": key,
+            "WFInput": token_attachment(ref(dict_uuid, dict_output_name)),
+        },
+    }
+
+
+def build(
+    output_path: Path | None = None,
+    worker_url: str | None = None,
+    token: str | None = None,
+) -> Path:
+    static_mode = bool(worker_url and token)
+    base_url = worker_url.rstrip("/") if worker_url else ""
+
     u_worker_url = make_uuid()
     u_token = make_uuid()
     u_screenshot = make_uuid()
     u_ocr = make_uuid()
-    u_matches = make_uuid()
-    u_first_match = make_uuid()
-    u_clean_amt = make_uuid()
+    u_parse_url = make_uuid()
+    u_parse_resp = make_uuid()
+    u_parsed_amt = make_uuid()
+    u_parsed_cur = make_uuid()
+    u_parsed_pay = make_uuid()
+    u_parsed_note = make_uuid()
+    u_parsed_prompt = make_uuid()
+    u_default_cat = make_uuid()
+
+    u_has_amt_group = make_uuid()
+    u_cat_list_1 = make_uuid()
+    u_chosen_cat_1 = make_uuid()
+
+    u_edit_group = make_uuid()
     u_ask_amt = make_uuid()
     u_cur_list = make_uuid()
     u_chosen_cur = make_uuid()
-    u_cat_list = make_uuid()
-    u_chosen_cat = make_uuid()
-    u_cond_group = make_uuid()
-    u_encoded_cur = make_uuid()
-    u_encoded_ocr = make_uuid()
+    u_cat_list_2 = make_uuid()
+    u_chosen_cat_2 = make_uuid()
+
+    u_grocery_group = make_uuid()
+    u_enc_cur = make_uuid()
+    u_enc_note = make_uuid()
     u_grocery_url = make_uuid()
     u_inbox_url = make_uuid()
     u_post_resp = make_uuid()
     u_msg = make_uuid()
 
-    actions = [
+    actions: list[dict] = [
         # 0: Comment
         {
             "WFWorkflowActionIdentifier": "is.workflow.actions.comment",
@@ -125,277 +171,395 @@ def build() -> Path:
                 "WFCommentActionText": COMMENT,
             },
         },
-        # 1: Worker Base URL (import question 0)
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-            "WFWorkflowActionParameters": {
-                "UUID": u_worker_url,
-                "WFTextActionText": "https://zhangben-quick-inbox.你的子域.workers.dev",
-            },
-        },
-        # 2: Bearer Token (import question 1)
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
-            "WFWorkflowActionParameters": {
-                "UUID": u_token,
-                "WFTextActionText": "在这里填入你的INBOX_TOKEN",
-            },
-        },
-        # 3: Take Screenshot (in-memory, does not save to Photos)
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.takescreenshot",
-            "WFWorkflowActionParameters": {
-                "UUID": u_screenshot,
-            },
-        },
-        # 4: Extract Text from Image (Apple Vision offline OCR)
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.extracttextfromimage",
-            "WFWorkflowActionParameters": {
-                "AppIntentDescriptor": {
-                    "ActionRequiresAppInstallation": True,
-                    "AppIntentIdentifier": "extracttextfromimage",
-                    "BundleIdentifier": "com.apple.VisionAppIntents",
-                    "Name": "VisionAppIntents",
-                    "TeamIdentifier": "0000000000",
-                },
-                "UUID": u_ocr,
-                "imageFile": token_attachment(ref(u_screenshot, "Screenshot")),
-            },
-        },
-        # 5: Regex match money amounts across 9 currencies
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.text.match",
-            "WFWorkflowActionParameters": {
-                "UUID": u_matches,
-                "WFMatchTextPattern": r"(?:MOP\$?|HK\$|HKD|NT\$|TWD|US\$|USD|S\$|SGD|RMB|CNY|EUR|GBP|JPY|￥|¥|\$|€|£|-)\s*[0-9]{1,6}(?:\.[0-9]{1,2})?|[0-9]{1,6}\.[0-9]{2}",
-                "text": token_string(ref(u_ocr, "Extracted Text")),
-            },
-        },
-        # 6: First matched amount
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getitemfromlist",
-            "WFWorkflowActionParameters": {
-                "UUID": u_first_match,
-                "WFInput": token_attachment(ref(u_matches, "Matches")),
-                "WFItemSpecifier": "First Item",
-            },
-        },
-        # 7: Strip currency symbols / dashes / spaces
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.text.replace",
-            "WFWorkflowActionParameters": {
-                "UUID": u_clean_amt,
-                "WFReplaceTextFind": r"[^0-9.]",
-                "WFReplaceTextRegularExpression": True,
-                "WFReplaceTextReplace": "",
-                "WFInput": token_string(ref(u_first_match, "Item from List")),
-            },
-        },
-        # 8: Ask for Input (Number) prefilled with recognized amount
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.ask",
-            "WFWorkflowActionParameters": {
-                "UUID": u_ask_amt,
-                "WFAskActionDefaultAnswerNumber": token_string(ref(u_clean_amt, "Updated Text")),
-                "WFAskActionPrompt": "确认消费金额（可修改）",
-                "WFInputType": "Number",
-            },
-        },
-        # 9: Currency list
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.list",
-            "WFWorkflowActionParameters": {
-                "UUID": u_cur_list,
-                "WFItems": CURRENCIES,
-            },
-        },
-        # 10: Choose currency
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
-            "WFWorkflowActionParameters": {
-                "UUID": u_chosen_cur,
-                "WFChooseFromListActionPrompt": "选择币种（默认自动识别）",
-                "WFInput": token_attachment(ref(u_cur_list, "List")),
-            },
-        },
-        # 11: Category list
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.list",
-            "WFWorkflowActionParameters": {
-                "UUID": u_cat_list,
-                "WFItems": CATEGORIES,
-            },
-        },
-        # 12: Choose category
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
-            "WFWorkflowActionParameters": {
-                "UUID": u_chosen_cat,
-                "WFChooseFromListActionPrompt": "选择消费类别",
-                "WFInput": token_attachment(ref(u_cat_list, "List")),
-            },
-        },
-        # 13: Conditional start — if chosen category contains "买菜"
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
-            "WFWorkflowActionParameters": {
-                "GroupingIdentifier": u_cond_group,
-                "WFCondition": 99,  # Contains
-                "WFConditionalActionString": "买菜",
-                "WFControlFlowMode": 0,
-                "WFInput": {
-                    "Type": "Variable",
-                    "Variable": token_attachment(ref(u_chosen_cat, "Chosen Item")),
-                },
-            },
-        },
-        # 14 (True branch): URL Encode chosen currency
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
-            "WFWorkflowActionParameters": {
-                "UUID": u_encoded_cur,
-                "WFEncodeMode": "Encode",
-                "WFInput": token_string(ref(u_chosen_cur, "Chosen Item")),
-            },
-        },
-        # 15 (True branch): URL Encode OCR text
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
-            "WFWorkflowActionParameters": {
-                "UUID": u_encoded_ocr,
-                "WFEncodeMode": "Encode",
-                "WFInput": token_string(ref(u_ocr, "Extracted Text")),
-            },
-        },
-        # 16 (True branch): Build grocery deep-link URL
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.url",
-            "WFWorkflowActionParameters": {
-                "UUID": u_grocery_url,
-                "WFURLActionURL": token_string(
-                    GROCERY_BASE,
-                    ref(u_ask_amt, "Provided Input"),
-                    "&currency=",
-                    ref(u_encoded_cur, "URL Encoded Text"),
-                    "&text=",
-                    ref(u_encoded_ocr, "URL Encoded Text"),
-                ),
-            },
-        },
-        # 17 (True branch): Open URL to fill grocery details in web app
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
-            "WFWorkflowActionParameters": {
-                "UUID": make_uuid(),
-                "WFInput": token_attachment(ref(u_grocery_url, "URL")),
-            },
-        },
-        # 18: Conditional Otherwise
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
-            "WFWorkflowActionParameters": {
-                "GroupingIdentifier": u_cond_group,
-                "WFControlFlowMode": 1,
-            },
-        },
-        # 19 (False branch): Build Worker /inbox URL
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.url",
-            "WFWorkflowActionParameters": {
-                "UUID": u_inbox_url,
-                "WFURLActionURL": token_string(ref(u_worker_url, "Text"), "/inbox"),
-            },
-        },
-        # 20 (False branch): POST JSON to Worker /inbox
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
-            "WFWorkflowActionParameters": {
-                "UUID": u_post_resp,
-                "WFHTTPBodyType": "JSON",
-                "WFHTTPMethod": "POST",
-                "WFURL": token_string(ref(u_inbox_url, "URL")),
-                "WFHTTPHeaders": {
-                    "Value": {
-                        "WFDictionaryFieldValueItems": [
-                            {
-                                "WFItemType": 0,
-                                "WFKey": token_string("Authorization"),
-                                "WFValue": token_string("Bearer ", ref(u_token, "Text")),
-                            }
-                        ]
-                    },
-                    "WFSerializationType": "WFDictionaryFieldValue",
-                },
-                "WFJSONValues": {
-                    "Value": {
-                        "WFDictionaryFieldValueItems": [
-                            {
-                                "WFItemType": 0,
-                                "WFKey": token_string("amount"),
-                                "WFValue": token_string(ref(u_ask_amt, "Provided Input")),
-                            },
-                            {
-                                "WFItemType": 0,
-                                "WFKey": token_string("currency"),
-                                "WFValue": token_string(ref(u_chosen_cur, "Chosen Item")),
-                            },
-                            {
-                                "WFItemType": 0,
-                                "WFKey": token_string("category"),
-                                "WFValue": token_string(ref(u_chosen_cat, "Chosen Item")),
-                            },
-                            {
-                                "WFItemType": 0,
-                                "WFKey": token_string("rawText"),
-                                "WFValue": token_string(ref(u_ocr, "Extracted Text")),
-                            },
-                        ]
-                    },
-                    "WFSerializationType": "WFDictionaryFieldValue",
-                },
-            },
-        },
-        # 21 (False branch): Extract "message" from JSON response
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.getvalueforkey",
-            "WFWorkflowActionParameters": {
-                "UUID": u_msg,
-                "WFDictionaryKey": "message",
-                "WFInput": token_attachment(ref(u_post_resp, "Contents of URL")),
-            },
-        },
-        # 22 (False branch): Show notification
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.notification",
-            "WFWorkflowActionParameters": {
-                "UUID": make_uuid(),
-                "WFNotificationActionBody": token_string(ref(u_msg, "Dictionary Value")),
-                "WFNotificationActionSound": False,
-                "WFNotificationActionTitle": "账本已入账",
-            },
-        },
-        # 23: Conditional End If
-        {
-            "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
-            "WFWorkflowActionParameters": {
-                "GroupingIdentifier": u_cond_group,
-                "WFControlFlowMode": 2,
-            },
-        },
     ]
 
-    shortcut = {
-        "WFQuickActionSurfaces": [],
-        "WFWorkflowActions": actions,
-        "WFWorkflowClientVersion": "4018.0.4",
-        "WFWorkflowHasOutputFallback": False,
-        "WFWorkflowHasShortcutInputVariables": False,
-        "WFWorkflowIcon": {
-            "WFWorkflowIconGlyphNumber": 61440,
-            "WFWorkflowIconStartColor": 431817727,
-        },
-        "WFWorkflowImportQuestions": [
+    if not static_mode:
+        actions.extend(
+            [
+                # 1: Worker Base URL (import question 0)
+                {
+                    "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                    "WFWorkflowActionParameters": {
+                        "UUID": u_worker_url,
+                        "WFTextActionText": "https://zhangben-quick-inbox.你的子域.workers.dev",
+                    },
+                },
+                # 2: Bearer Token (import question 1)
+                {
+                    "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                    "WFWorkflowActionParameters": {
+                        "UUID": u_token,
+                        "WFTextActionText": "在这里填入你的INBOX_TOKEN",
+                    },
+                },
+            ]
+        )
+
+    parse_url_token = (
+        token_string(f"{base_url}/parse")
+        if static_mode
+        else token_string(ref(u_parse_url, "URL"))
+    )
+    inbox_url_token = (
+        token_string(f"{base_url}/inbox")
+        if static_mode
+        else token_string(ref(u_inbox_url, "URL"))
+    )
+    auth_header_token = (
+        token_string(f"Bearer {token}")
+        if static_mode
+        else token_string("Bearer ", ref(u_token, "Text"))
+    )
+
+    actions.extend(
+        [
+            # Take Screenshot (in-memory, does not save to Photos)
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.takescreenshot",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_screenshot,
+                },
+            },
+            # Extract Text from Image (Apple Vision offline OCR)
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.extracttextfromimage",
+                "WFWorkflowActionParameters": {
+                    "AppIntentDescriptor": {
+                        "ActionRequiresAppInstallation": True,
+                        "AppIntentIdentifier": "extracttextfromimage",
+                        "BundleIdentifier": "com.apple.VisionAppIntents",
+                        "Name": "VisionAppIntents",
+                        "TeamIdentifier": "0000000000",
+                    },
+                    "UUID": u_ocr,
+                    "imageFile": token_attachment(ref(u_screenshot, "Screenshot")),
+                },
+            },
+        ]
+    )
+
+    if not static_mode:
+        actions.append(
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.url",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_parse_url,
+                    "WFURLActionURL": token_string(ref(u_worker_url, "Text"), "/parse"),
+                },
+            }
+        )
+
+    actions.extend(
+        [
+            # POST /parse to extract amount, currency, paymentMethod, note & prompt
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_parse_resp,
+                    "WFHTTPBodyType": "JSON",
+                    "WFHTTPMethod": "POST",
+                    "WFURL": parse_url_token,
+                    "WFHTTPHeaders": {
+                        "Value": {
+                            "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("Authorization"),
+                                    "WFValue": auth_header_token,
+                                }
+                            ]
+                        },
+                        "WFSerializationType": "WFDictionaryFieldValue",
+                    },
+                    "WFJSONValues": {
+                        "Value": {
+                            "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("rawText"),
+                                    "WFValue": token_string(ref(u_ocr, "Extracted Text")),
+                                }
+                            ]
+                        },
+                        "WFSerializationType": "WFDictionaryFieldValue",
+                    },
+                },
+            },
+            get_dict_key_action(u_parsed_amt, u_parse_resp, "Contents of URL", "amount"),
+            get_dict_key_action(u_parsed_cur, u_parse_resp, "Contents of URL", "currency"),
+            get_dict_key_action(u_parsed_pay, u_parse_resp, "Contents of URL", "paymentMethod"),
+            get_dict_key_action(u_parsed_note, u_parse_resp, "Contents of URL", "note"),
+            get_dict_key_action(u_parsed_prompt, u_parse_resp, "Contents of URL", "prompt"),
+            set_var_action("amt", ref(u_parsed_amt, "Dictionary Value")),
+            set_var_action("cur", ref(u_parsed_cur, "Dictionary Value")),
+            # Default cat to edit sentinel in case amount is empty
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.gettext",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_default_cat,
+                    "WFTextActionText": "✏️ 修改金额或币种",
+                },
+            },
+            set_var_action("cat", ref(u_default_cat, "Text")),
+            # If amt has any value: 1-tap category picker showing recognized amount & currency
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_has_amt_group,
+                    "WFCondition": 100,  # Has Any Value
+                    "WFControlFlowMode": 0,
+                    "WFInput": {
+                        "Type": "Variable",
+                        "Variable": token_attachment(var_ref("amt")),
+                    },
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.list",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_cat_list_1,
+                    "WFItems": CATEGORIES_WITH_EDIT,
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_chosen_cat_1,
+                    "WFChooseFromListActionPrompt": token_string(
+                        ref(u_parsed_prompt, "Dictionary Value")
+                    ),
+                    "WFInput": token_attachment(ref(u_cat_list_1, "List")),
+                },
+            },
+            set_var_action("cat", ref(u_chosen_cat_1, "Chosen Item")),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_has_amt_group,
+                    "WFControlFlowMode": 2,
+                },
+            },
+            # If cat contains "修改" (user requested edit OR amount was empty): ask amount, currency & category
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_edit_group,
+                    "WFCondition": 99,  # Contains
+                    "WFConditionalActionString": "修改",
+                    "WFControlFlowMode": 0,
+                    "WFInput": {
+                        "Type": "Variable",
+                        "Variable": token_attachment(var_ref("cat")),
+                    },
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.ask",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_ask_amt,
+                    "WFAskActionDefaultAnswer": token_string(var_ref("amt")),
+                    "WFAskActionPrompt": "确认或输入消费金额（如 38.50）",
+                    "WFInputType": "Text",
+                },
+            },
+            set_var_action("amt", ref(u_ask_amt, "Provided Input")),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.list",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_cur_list,
+                    "WFItems": CURRENCIES,
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_chosen_cur,
+                    "WFChooseFromListActionPrompt": "选择币种",
+                    "WFInput": token_attachment(ref(u_cur_list, "List")),
+                },
+            },
+            set_var_action("cur", ref(u_chosen_cur, "Chosen Item")),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.list",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_cat_list_2,
+                    "WFItems": CATEGORIES,
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.choosefromlist",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_chosen_cat_2,
+                    "WFChooseFromListActionPrompt": "选择消费类别",
+                    "WFInput": token_attachment(ref(u_cat_list_2, "List")),
+                },
+            },
+            set_var_action("cat", ref(u_chosen_cat_2, "Chosen Item")),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_edit_group,
+                    "WFControlFlowMode": 2,
+                },
+            },
+            # If cat contains "买菜": open web grocery flow with recognized params
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_grocery_group,
+                    "WFCondition": 99,
+                    "WFConditionalActionString": "买菜",
+                    "WFControlFlowMode": 0,
+                    "WFInput": {
+                        "Type": "Variable",
+                        "Variable": token_attachment(var_ref("cat")),
+                    },
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_enc_cur,
+                    "WFEncodeMode": "Encode",
+                    "WFInput": token_string(var_ref("cur")),
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_enc_note,
+                    "WFEncodeMode": "Encode",
+                    "WFInput": token_string(ref(u_parsed_note, "Dictionary Value")),
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.url",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_grocery_url,
+                    "WFURLActionURL": token_string(
+                        GROCERY_BASE,
+                        var_ref("amt"),
+                        "&currency=",
+                        ref(u_enc_cur, "URL Encoded Text"),
+                        "&payment=",
+                        ref(u_parsed_pay, "Dictionary Value"),
+                        "&note=",
+                        ref(u_enc_note, "URL Encoded Text"),
+                    ),
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
+                "WFWorkflowActionParameters": {
+                    "UUID": make_uuid(),
+                    "WFInput": token_attachment(ref(u_grocery_url, "URL")),
+                },
+            },
+            # Otherwise: POST /inbox silently & show notification
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_grocery_group,
+                    "WFControlFlowMode": 1,
+                },
+            },
+        ]
+    )
+
+    if not static_mode:
+        actions.append(
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.url",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_inbox_url,
+                    "WFURLActionURL": token_string(ref(u_worker_url, "Text"), "/inbox"),
+                },
+            }
+        )
+
+    actions.extend(
+        [
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_post_resp,
+                    "WFHTTPBodyType": "JSON",
+                    "WFHTTPMethod": "POST",
+                    "WFURL": inbox_url_token,
+                    "WFHTTPHeaders": {
+                        "Value": {
+                            "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("Authorization"),
+                                    "WFValue": auth_header_token,
+                                }
+                            ]
+                        },
+                        "WFSerializationType": "WFDictionaryFieldValue",
+                    },
+                    "WFJSONValues": {
+                        "Value": {
+                            "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("amount"),
+                                    "WFValue": token_string(var_ref("amt")),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("currency"),
+                                    "WFValue": token_string(var_ref("cur")),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("category"),
+                                    "WFValue": token_string(var_ref("cat")),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("paymentMethod"),
+                                    "WFValue": token_string(
+                                        ref(u_parsed_pay, "Dictionary Value")
+                                    ),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("note"),
+                                    "WFValue": token_string(
+                                        ref(u_parsed_note, "Dictionary Value")
+                                    ),
+                                },
+                            ]
+                        },
+                        "WFSerializationType": "WFDictionaryFieldValue",
+                    },
+                },
+            },
+            get_dict_key_action(u_msg, u_post_resp, "Contents of URL", "message"),
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.notification",
+                "WFWorkflowActionParameters": {
+                    "UUID": make_uuid(),
+                    "WFNotificationActionBody": token_string(ref(u_msg, "Dictionary Value")),
+                    "WFNotificationActionSound": False,
+                    "WFNotificationActionTitle": "账本已入账",
+                },
+            },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
+                "WFWorkflowActionParameters": {
+                    "GroupingIdentifier": u_grocery_group,
+                    "WFControlFlowMode": 2,
+                },
+            },
+        ]
+    )
+
+    import_questions = (
+        []
+        if static_mode
+        else [
             {
                 "ActionIndex": 1,
                 "Category": "Parameter",
@@ -410,7 +574,20 @@ def build() -> Path:
                 "ParameterKey": "WFTextActionText",
                 "Text": "填入你在 Worker 设置的 INBOX_TOKEN 密钥",
             },
-        ],
+        ]
+    )
+
+    shortcut = {
+        "WFQuickActionSurfaces": [],
+        "WFWorkflowActions": actions,
+        "WFWorkflowClientVersion": "4018.0.4",
+        "WFWorkflowHasOutputFallback": False,
+        "WFWorkflowHasShortcutInputVariables": False,
+        "WFWorkflowIcon": {
+            "WFWorkflowIconGlyphNumber": 61440,
+            "WFWorkflowIconStartColor": 431817727,
+        },
+        "WFWorkflowImportQuestions": import_questions,
         "WFWorkflowInputContentItemClasses": [],
         "WFWorkflowMinimumClientVersion": 900,
         "WFWorkflowMinimumClientVersionString": "900",
@@ -418,12 +595,23 @@ def build() -> Path:
         "WFWorkflowTypes": [],
     }
 
-    out_path = HERE / "账本截屏快记.shortcut"
+    out_path = output_path or (HERE / "账本截屏快记.shortcut")
     with out_path.open("wb") as f:
         plistlib.dump(shortcut, f, fmt=plistlib.FMT_BINARY)
-    print(f"wrote {out_path} ({len(actions)} actions, unsigned)")
+    mode_label = "static personal" if static_mode else "template"
+    print(f"wrote {out_path} ({len(actions)} actions, {mode_label}, unsigned)")
     return out_path
 
 
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Build 账本截屏快记.shortcut")
+    parser.add_argument("--worker-url", help="Bake static Worker base URL directly into network actions")
+    parser.add_argument("--token", help="Bake static Bearer token directly into network actions")
+    parser.add_argument("--output", help="Output .shortcut path")
+    args = parser.parse_args()
+    out = Path(args.output) if args.output else None
+    build(output_path=out, worker_url=args.worker_url, token=args.token)
+
+
 if __name__ == "__main__":
-    build()
+    main()

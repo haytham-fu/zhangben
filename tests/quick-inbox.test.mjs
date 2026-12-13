@@ -238,7 +238,76 @@ test('worker supports MOP, HKD, RMB and all 9 currencies via OCR auto-detect or 
   assert.equal(inferCurrency('🇲🇴 澳门币 MOP', '支付 ¥10.00', 'food'), 'MOP');
 });
 
+test('worker POST /parse handles HKD typos, bare $, Traditional Chinese, and non-receipt screens', async () => {
+  const env = { INBOX_KV: makeMockKv(), INBOX_TOKEN: 'parse-secret' };
+
+  const unauthRes = await worker.fetch(
+    new Request('https://example.com/parse', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rawText: 'HK$10' }),
+    }),
+    env,
+  );
+  assert.equal(unauthRes.status, 401);
+
+  const cases = [
+    {
+      rawText: 'AlipayHK\n付款詳情\n$38.50\n商戶：大家樂\n交易時間 2026-12-13 11:20',
+      expected: { found: true, amount: '38.50', currency: 'HKD', paymentMethod: 'alipay' },
+      promptContains: 'HK$38.50',
+    },
+    {
+      rawText: '八達通 Octopus\n扣除 HKS 24.00\n港鐵 MTR 餘額 HK$180.40',
+      expected: { found: true, amount: '24.00', currency: 'HKD', paymentMethod: 'octopus' },
+      promptContains: 'HK$24.00',
+    },
+    {
+      rawText: '微信支付\n向 美心MX 付款\n-36.50\n參考匯率 HK$40.00',
+      expected: { found: true, amount: '36.50', currency: 'RMB', paymentMethod: 'wechat' },
+      promptContains: '¥36.50',
+    },
+    {
+      rawText: 'MPay 澳門通\n實付 MOP 55.00\n收款方：新苗超市',
+      expected: { found: true, amount: '55.00', currency: 'MOP' },
+      promptContains: 'MOP$55.00',
+    },
+    {
+      rawText: '今天天气不错，没有任何付款信息',
+      expected: { found: false, amount: '' },
+      promptContains: '手动输入',
+    },
+  ];
+
+  for (const c of cases) {
+    const res = await worker.fetch(
+      new Request('https://example.com/parse', {
+        method: 'POST',
+        headers: {
+          Authorization: 'Bearer parse-secret',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ rawText: c.rawText }),
+      }),
+      env,
+    );
+    assert.equal(res.status, 200);
+    const json = await res.json();
+    assert.equal(json.ok, true);
+    assert.equal(json.found, c.expected.found);
+    assert.equal(json.amount, c.expected.amount);
+    if (c.expected.currency) assert.equal(json.currency, c.expected.currency);
+    if (c.expected.paymentMethod) assert.equal(json.paymentMethod, c.expected.paymentMethod);
+    assert.ok(json.prompt.includes(c.promptContains), `Expected prompt "${json.prompt}" to include "${c.promptContains}"`);
+  }
+});
+
 test('deepLink parses grocery and add URLs with offline payment text inference', () => {
+  const hkBareDollar = deepLink.parsePaymentText('PayMe 付款成功\n$48.00\n商戶：惠康');
+  assert.equal(hkBareDollar.amount, '48.00');
+  assert.equal(hkBareDollar.currency, 'HKD');
+  assert.equal(hkBareDollar.paymentMethod, 'bank');
+  assert.equal(hkBareDollar.note, '惠康');
   const alipayText = '支付宝支付成功\n实付款 ¥68.40\n收款方：惠康超市\n余额 ¥999.00';
   const parsed = deepLink.parsePaymentText(alipayText);
   assert.equal(parsed.amount, '68.40');

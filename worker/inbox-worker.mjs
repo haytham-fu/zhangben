@@ -20,6 +20,16 @@ const CURRENCY_SYMBOLS = {
   SGD: 'S$',
 };
 
+const PAYMENT_LABELS = {
+  octopus: '八达通',
+  wechat: '微信支付',
+  alipay: '支付宝',
+  bank: '银行卡',
+  credit: '信用卡',
+  other: '',
+  none: '',
+};
+
 const CATEGORY_MAP = new Map([
   ['food', { categoryId: 'food', bucket: 'basic', kind: 'normal', label: '吃饭' }],
   ['吃饭', { categoryId: 'food', bucket: 'basic', kind: 'normal', label: '吃饭' }],
@@ -58,6 +68,11 @@ const CATEGORY_MAP = new Map([
 
 const VALID_CURRENCIES = new Set(['RMB', 'HKD', 'USD', 'EUR', 'JPY', 'GBP', 'TWD', 'MOP', 'SGD']);
 const VALID_PAYMENTS = new Set(['octopus', 'wechat', 'alipay', 'bank', 'credit', 'other', 'none']);
+
+const HK_CONTEXT_RE =
+  /HK\$|HK\s*\$|HKS(?=\s*\d)|HK5(?=\s*\d)|\bHKD\b|港幣|港币|港元|八达通|八達通|Octopus|AlipayHK|WeChat\s*Pay\s*HK|PayMe|BoC\s*Pay|轉數快|\bFPS\b|HSBC|Hang\s*Seng|恒生|中銀香港|渣打|ZA\s*Bank|Mox|Wellcome|惠康|PARKnSHOP|百佳|萬寧|屈臣氏|大家樂|大快活|美心|麥當勞|譚仔|Keeta|Foodpanda|HKTVmall|7-Eleven|OK便利店|CityU|城大|港鐵|\bMTR\b|\bKMB\b|香港|九龍|新界|付款詳情|交易紀錄|商戶|餘額|實付|總計|轉賬|賬戶|銀行/i;
+const MOP_CONTEXT_RE =
+  /MOP\$?|M0P\$?|\bMOP\b|澳門幣|澳门币|澳門元|澳门元|澳門通|澳门通|MPay|Macau\s*Pass|澳門|澳门/i;
 
 function jsonResponse(payload, status = 200) {
   return new Response(JSON.stringify(payload), {
@@ -109,11 +124,18 @@ export function resolveCategory(rawCategory) {
 function currencyFromToken(token, contextText = '') {
   const t = String(token ?? '').trim().toUpperCase();
   if (!t) return null;
-  if (/^MOP|^澳門|^澳门/.test(t)) return 'MOP';
+  if (/^MOP|^M0P|^澳門|^澳门/.test(t)) return 'MOP';
   if (/^HK|^港/.test(t)) return 'HKD';
   if (/^NT|^TWD|^新台|^新臺/.test(t)) return 'TWD';
   if (/^S\$|^SGD|^新币|^新加坡/.test(t)) return 'SGD';
-  if (/^US\$|^USD|^美元/.test(t) || t === '$') return 'USD';
+  if (/^US\$|^USD|^美元/.test(t)) return 'USD';
+  if (t === '$') {
+    if (/US\$|\bUSD\b|美元|United\s*States/i.test(contextText)) return 'USD';
+    if (MOP_CONTEXT_RE.test(contextText)) return 'MOP';
+    if (/\bSGD\b|新加坡/i.test(contextText)) return 'SGD';
+    if (/\bTWD\b|台灣|台湾|新台幣/i.test(contextText)) return 'TWD';
+    return 'HKD';
+  }
   if (/^EUR|^€|^欧元|^歐元/.test(t)) return 'EUR';
   if (/^GBP|^£|^英镑|^英鎊/.test(t)) return 'GBP';
   if (/^JP|^日元|^日圓/.test(t)) return 'JPY';
@@ -122,8 +144,8 @@ function currencyFromToken(token, contextText = '') {
     return /JPY|日元|日圓/i.test(contextText) ? 'JPY' : 'RMB';
   }
   if (t === '元') {
-    if (/澳门|澳門|MOP/i.test(contextText)) return 'MOP';
-    if (/港币|港幣|HKD/i.test(contextText)) return 'HKD';
+    if (MOP_CONTEXT_RE.test(contextText)) return 'MOP';
+    if (HK_CONTEXT_RE.test(contextText)) return 'HKD';
     if (/美元|USD/i.test(contextText)) return 'USD';
     if (/欧元|歐元|EUR/i.test(contextText)) return 'EUR';
     if (/日元|日圓|JPY/i.test(contextText)) return 'JPY';
@@ -150,7 +172,7 @@ export function parseExplicitCurrency(rawCurrency) {
     return code === 'CNY' || code === 'CNH' ? 'RMB' : code;
   }
   if (/澳门|澳門|MOP/i.test(trimmed)) return 'MOP';
-  if (/港币|港幣|HKD/i.test(trimmed)) return 'HKD';
+  if (/港币|港幣|港元|HKD/i.test(trimmed)) return 'HKD';
   if (/人民币|人民幣|RMB/i.test(trimmed)) return 'RMB';
   if (/美元|USD/i.test(trimmed)) return 'USD';
   if (/欧元|歐元|EUR/i.test(trimmed)) return 'EUR';
@@ -168,8 +190,8 @@ function parseAmountCandidate(raw) {
   if (typeof raw !== 'string') return null;
   const cleaned = raw
     .replace(/[,，\s]/g, '')
-    .replace(/^(?:MOP\$?|HK\$|HKD|NT\$|TWD|US\$|USD|S\$|SGD|RMB|CNY|CNH|EUR|GBP|JPY|JP¥|[¥￥$€£+-])+/i, '')
-    .replace(/(?:澳门币|澳門幣|澳门元|澳門元|港币|港幣|新台币|新台幣|人民币|人民幣|美元|欧元|歐元|日元|日圓|英镑|英鎊|新币|新加坡元|MOP|HKD|RMB|CNY|USD|EUR|JPY|GBP|TWD|SGD|元)+$/i, '');
+    .replace(/^(?:MOP\$?|M0P\$?|HK\s*\$|HK[DS5](?=\d)|NT\$|TWD|US\$|USD|S\$|SGD|RMB|CNY|CNH|EUR|GBP|JPY|JP¥|[¥￥$€£+-])+/i, '')
+    .replace(/(?:澳门币|澳門幣|澳门元|澳門元|港币|港幣|港元|新台币|新台幣|人民币|人民幣|美元|欧元|歐元|日元|日圓|英镑|英鎊|新币|新加坡元|MOP|HKD|RMB|CNY|USD|EUR|JPY|GBP|TWD|SGD|元)+$/i, '');
   if (!/^\d{1,6}(?:\.\d{1,2})?$/.test(cleaned)) return null;
   const num = Number(cleaned);
   return Number.isFinite(num) && num > 0 && num <= 999999 ? roundMoney(num) : null;
@@ -189,20 +211,20 @@ export function parseReceiptAmountWithCurrency(rawText) {
   for (let lineIdx = 0; lineIdx < lines.length; lineIdx += 1) {
     const line = lines[lineIdx];
     const isBalanceLine =
-      /(?:余额|餘額|可用额度|剩余|balance)/i.test(line) &&
-      !/(?:实付|实付款|付款金额|支付金额|消费金额)/.test(line);
+      /(?:余额|餘額|可用额度|可用餘額|剩余|剩餘|balance)/i.test(line) &&
+      !/(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額)/.test(line);
     if (isBalanceLine) continue;
 
     const hasPayKeyword =
-      /(?:实付|实付款|付款金额|支付金额|消费金额|应付|总计|合計|合计|支付成功|交易成功|已支付|扣除)/.test(
+      /(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額|应付|應付|总计|總計|合計|合计|支付成功|交易成功|已支付|已付款|扣除|扣款)/.test(
         line,
       );
     const prevHasPayKeyword =
       lineIdx > 0 &&
-      /(?:实付|实付款|付款金额|支付金额|消费金额|应付|支付成功|交易成功)/.test(lines[lineIdx - 1]);
+      /(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額|应付|應付|支付成功|交易成功)/.test(lines[lineIdx - 1]);
 
     const re =
-      /(?:(MOP\$?|\bMOP\b|HK\$|\bHKD\b|NT\$|\bTWD\b|US\$|\bUSD\b|S\$|\bSGD\b|\bRMB\b|\bCNY\b|\bCNH\b|\bEUR\b|\bGBP\b|\bJPY\b|JP¥|￥|¥|\$|€|£)\s*)?([+-]?)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{1,2}))?(?!\d)(?:\s*(澳门币|澳門幣|澳门元|澳門元|港币|港幣|新台币|新台幣|人民币|人民幣|美元|欧元|歐元|日元|日圓|英镑|英鎊|新币|新加坡元|元|\bMOP\b|\bHKD\b|\bRMB\b|\bCNY\b|\bUSD\b|\bEUR\b|\bJPY\b|\bGBP\b|\bTWD\b|\bSGD\b))?/gi;
+      /(?:(MOP\$?|M0P\$?|\bMOP\b|HK\s*\$|\bHKD\b|HKS(?=\s*\d)|HK5(?=\s*\d)|NT\$|\bTWD\b|US\$|\bUSD\b|S\$|\bSGD\b|\bRMB\b|\bCNY\b|\bCNH\b|\bEUR\b|\bGBP\b|\bJPY\b|JP¥|￥|¥|\$|€|£)\s*)?([+-]?)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{1,2}))?(?!\d)(?:\s*(澳门币|澳門幣|澳门元|澳門元|港币|港幣|港元|新台币|新台幣|人民币|人民幣|美元|欧元|歐元|日元|日圓|英镑|英鎊|新币|新加坡元|元|\bMOP\b|\bHKD\b|\bRMB\b|\bCNY\b|\bUSD\b|\bEUR\b|\bJPY\b|\bGBP\b|\bTWD\b|\bSGD\b))?/gi;
     let m;
     while ((m = re.exec(line)) !== null) {
       const prefix = m[1] || '';
@@ -217,7 +239,6 @@ export function parseReceiptAmountWithCurrency(rawText) {
       const beforeChar = m.index > 0 ? line[m.index - 1] : '';
       const afterChar = line[m.index + m[0].length] ?? '';
 
-      // Skip timestamps like 12:34 or dates like 2026-12-12
       if (beforeChar === ':' || afterChar === ':' || afterChar === '%' || beforeChar === '%') continue;
       if ((beforeChar === '-' || beforeChar === '/') && !sign && !prefix) continue;
       if (!prefix && !suffix && intPart.length >= 8) continue;
@@ -232,10 +253,10 @@ export function parseReceiptAmountWithCurrency(rawText) {
       if (hasPayKeyword) score += 40;
       else if (prevHasPayKeyword) score += 25;
       if (line.trim() === m[0].trim()) score += 15;
-      if (/(?:优惠|立减|折扣|满减|汇率|折合|约合)/.test(line)) score -= 25;
+      if (/(?:优惠|優惠|立减|立減|折扣|满减|滿減|汇率|匯率|折合|约合|約合)/.test(line)) score -= 25;
 
       const tokenCurrency =
-        currencyFromToken(prefix, line) ?? currencyFromToken(suffix, line);
+        currencyFromToken(prefix, `${line} ${text}`) ?? currencyFromToken(suffix, `${line} ${text}`);
 
       candidates.push({
         value: roundMoney(value),
@@ -258,6 +279,13 @@ export function parseReceiptAmount(rawText) {
   return parseReceiptAmountWithCurrency(rawText).amount;
 }
 
+function stripSecondaryRateLines(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .filter((line) => !/(?:汇率|匯率|折合|约合|約合)/.test(line))
+    .join('\n');
+}
+
 export function inferCurrency(rawCurrency, rawText, categoryId, matchedCurrency = null) {
   const explicit = parseExplicitCurrency(rawCurrency);
   if (explicit) return explicit;
@@ -265,19 +293,20 @@ export function inferCurrency(rawCurrency, rawText, categoryId, matchedCurrency 
   if (categoryId === 'octopus_topup') return 'HKD';
   if (matchedCurrency && VALID_CURRENCIES.has(matchedCurrency)) return matchedCurrency;
 
-  const text = String(rawText ?? '');
-  if (/MOP\$|\bMOP\b|澳門幣|澳门币|澳門元|澳门元|澳門通|澳门通|MPay|Macau\s*Pass/i.test(text)) {
-    return 'MOP';
+  const primaryText = stripSecondaryRateLines(rawText);
+  const text = primaryText.trim() ? primaryText : String(rawText ?? '');
+  if (MOP_CONTEXT_RE.test(text)) return 'MOP';
+  if (/¥|￥|\bRMB\b|\bCNY\b|人民币|人民幣|微信支付|支付宝|零钱|花呗|实付款/i.test(text) && !/WeChat\s*Pay\s*HK|AlipayHK/i.test(text)) {
+    return 'RMB';
   }
-  if (/HK\$|\bHKD\b|港幣|港币|八达通|八達通|Octopus|AlipayHK|WeChat\s*Pay\s*HK|PayMe/i.test(text)) {
-    return 'HKD';
-  }
+  if (HK_CONTEXT_RE.test(text)) return 'HKD';
   if (/NT\$|\bTWD\b|新台幣|新台币/i.test(text)) return 'TWD';
   if (/S\$|\bSGD\b|新币|新加坡元/i.test(text)) return 'SGD';
   if (/US\$|\bUSD\b|美元/i.test(text)) return 'USD';
   if (/€|\bEUR\b|欧元|歐元/i.test(text)) return 'EUR';
   if (/£|\bGBP\b|英镑|英鎊/i.test(text)) return 'GBP';
   if (/JP¥|\bJPY\b|日元|日圓/i.test(text)) return 'JPY';
+  if (/[餘賬帳詳錄戶銀轉費幣價總實確認購買飲食車鐵港]/.test(text)) return 'HKD';
   return 'RMB';
 }
 
@@ -292,7 +321,7 @@ export function inferPaymentMethod(rawPayment, rawText, categoryId) {
   if (/微信支付|零钱通|零钱|WeChat\s*Pay|财付通/i.test(text)) return 'wechat';
   if (/支付宝|Alipay|花呗|余额宝/i.test(text)) return 'alipay';
   if (/信用卡|Credit\s*Card|Visa|Mastercard|Apple\s*Pay|Amex/i.test(text)) return 'credit';
-  if (/银行卡|储蓄卡|借记卡|转数快|轉數快|FPS|银联|BoC\s*Pay|PayMe/i.test(text)) return 'bank';
+  if (/银行卡|储蓄卡|借记卡|转数快|轉數快|FPS|银联|銀聯|BoC\s*Pay|PayMe|HSBC|Hang\s*Seng/i.test(text)) return 'bank';
   return 'other';
 }
 
@@ -300,7 +329,7 @@ export function extractMerchantNote(rawText) {
   const text = String(rawText ?? '');
   if (!text.trim()) return '';
   const patterns = [
-    /(?:收款方|商户名称|商户|商家|商品说明|消费商户)\s*[:：]\s*([^\n]{2,40})/,
+    /(?:收款方|商户名称|商戶名稱|商户|商戶|商家|商品说明|商品說明|消费商户|消費商戶)\s*[:：]\s*([^\n]{2,40})/,
     /向\s*([^\s\n]{2,24})\s*(?:付款|支付)/,
   ];
   for (const re of patterns) {
@@ -310,6 +339,36 @@ export function extractMerchantNote(rawText) {
     }
   }
   return '';
+}
+
+export function parseReceiptPayload(rawText) {
+  const text = typeof rawText === 'string' ? rawText.slice(0, 4000) : '';
+  const parsed = parseReceiptAmountWithCurrency(text);
+  if (parsed.amount == null) {
+    return {
+      found: false,
+      amount: '',
+      currency: inferCurrency(null, text, '', null),
+      paymentMethod: inferPaymentMethod(null, text, ''),
+      note: extractMerchantNote(text),
+      prompt: '未能从截图识别金额，请点下方手动输入',
+    };
+  }
+  const currency = inferCurrency(null, text, '', parsed.currency);
+  const paymentMethod = inferPaymentMethod(null, text, '');
+  const note = extractMerchantNote(text);
+  const symbol = CURRENCY_SYMBOLS[currency] ?? '';
+  const payLabel = PAYMENT_LABELS[paymentMethod] ?? '';
+  const details = [payLabel, note].filter(Boolean).join(' · ');
+  const detailSuffix = details ? `（${details}）` : '';
+  return {
+    found: true,
+    amount: parsed.amount.toFixed(2),
+    currency,
+    paymentMethod,
+    note,
+    prompt: `识别到 ${symbol}${parsed.amount.toFixed(2)}${detailSuffix} · 选类别直接入账`,
+  };
 }
 
 export function normalizeInboxPayload(body) {
@@ -393,13 +452,24 @@ export default {
       return jsonResponse({ ok: true });
     }
 
-    if (path !== '/inbox' && path !== '/inbox/ack') {
+    if (path !== '/parse' && path !== '/inbox' && path !== '/inbox/ack') {
       return jsonResponse({ ok: false, error: 'Not Found' }, 404);
     }
 
     const auth = isAuthorized(request, env);
     if (!auth.ok) {
       return jsonResponse({ ok: false, error: auth.error }, auth.status);
+    }
+
+    if (request.method === 'POST' && path === '/parse') {
+      let body;
+      try {
+        body = await request.json();
+      } catch {
+        return jsonResponse({ ok: false, error: '请求体不是有效 JSON' }, 400);
+      }
+      const result = parseReceiptPayload(body?.rawText);
+      return jsonResponse({ ok: true, ...result });
     }
 
     if (!env?.INBOX_KV) {
