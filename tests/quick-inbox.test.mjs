@@ -276,33 +276,55 @@ test('worker POST /parse handles HKD typos, bare $, Traditional Chinese, and non
   );
   assert.equal(debugRes.status, 200);
   const debugJson = await debugRes.json();
-  assert.equal(debugJson.last.path, '/parse');
-  assert.equal(debugJson.last.amount, '19.80');
+  assert.equal(debugJson.lastParse.path, '/parse');
+  assert.equal(debugJson.lastParse.amount, '19.80');
 
   const cases = [
     {
+      rawText: [
+        'FLASHGREEN (TAW_058)',
+        '-HKD 22.00',
+        '成功',
+        '付款方式 中國銀行(香港)有限公司 ****1257',
+        '訂單金額 HKD 22.00',
+        '獲得A. Point +22 A. Point',
+        '商品說明 FLASHGREEN (TAW_058)',
+        '交易成功時間 12/12/26 19:03:52',
+        '交易號碼 2026121299401001810277028744',
+      ].join('\n'),
+      expected: {
+        status: 'ok',
+        found: true,
+        amount: '22.00',
+        currency: 'HKD',
+        paymentMethod: 'alipay',
+        note: 'FLASHGREEN (TAW_058)',
+      },
+      promptContains: 'HK$22.00',
+    },
+    {
       rawText: 'AlipayHK\n付款詳情\n$38.50\n商戶：大家樂\n交易時間 2026-12-13 11:20',
-      expected: { found: true, amount: '38.50', currency: 'HKD', paymentMethod: 'alipay' },
+      expected: { status: 'ok', found: true, amount: '38.50', currency: 'HKD', paymentMethod: 'alipay' },
       promptContains: 'HK$38.50',
     },
     {
       rawText: '八達通 Octopus\n扣除 HKS 24.00\n港鐵 MTR 餘額 HK$180.40',
-      expected: { found: true, amount: '24.00', currency: 'HKD', paymentMethod: 'octopus' },
+      expected: { status: 'ok', found: true, amount: '24.00', currency: 'HKD', paymentMethod: 'octopus' },
       promptContains: 'HK$24.00',
     },
     {
       rawText: '微信支付\n向 美心MX 付款\n-36.50\n參考匯率 HK$40.00',
-      expected: { found: true, amount: '36.50', currency: 'RMB', paymentMethod: 'wechat' },
+      expected: { status: 'ok', found: true, amount: '36.50', currency: 'RMB', paymentMethod: 'wechat' },
       promptContains: '¥36.50',
     },
     {
       rawText: 'MPay 澳門通\n實付 MOP 55.00\n收款方：新苗超市',
-      expected: { found: true, amount: '55.00', currency: 'MOP' },
+      expected: { status: 'ok', found: true, amount: '55.00', currency: 'MOP' },
       promptContains: 'MOP$55.00',
     },
     {
       rawText: '今天天气不错，没有任何付款信息',
-      expected: { found: false, amount: '' },
+      expected: { status: 'empty', found: false, amount: '' },
       promptContains: '手动输入',
     },
   ];
@@ -322,10 +344,12 @@ test('worker POST /parse handles HKD typos, bare $, Traditional Chinese, and non
     assert.equal(res.status, 200);
     const json = await res.json();
     assert.equal(json.ok, true);
+    assert.equal(json.status, c.expected.status);
     assert.equal(json.found, c.expected.found);
     assert.equal(json.amount, c.expected.amount);
     if (c.expected.currency) assert.equal(json.currency, c.expected.currency);
     if (c.expected.paymentMethod) assert.equal(json.paymentMethod, c.expected.paymentMethod);
+    if (c.expected.note) assert.equal(json.note, c.expected.note);
     assert.ok(json.prompt.includes(c.promptContains), `Expected prompt "${json.prompt}" to include "${c.promptContains}"`);
   }
 });

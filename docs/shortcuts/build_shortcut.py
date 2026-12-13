@@ -49,7 +49,7 @@ CATEGORIES = [
     "📦 其他专项",
 ]
 
-CATEGORIES_WITH_EDIT = [*CATEGORIES, "✏️ 修改金额或币种"]
+CATEGORIES_WITH_EDIT = ["✏️ 修改金额或币种", *CATEGORIES]
 
 
 def make_uuid() -> str:
@@ -134,9 +134,11 @@ def build(
     u_token = make_uuid()
     u_screenshot = make_uuid()
     u_ocr = make_uuid()
+    u_ocr_text = make_uuid()
     u_parse_url = make_uuid()
     u_parse_resp = make_uuid()
     u_parse_dict = make_uuid()
+    u_parsed_status = make_uuid()
     u_parsed_amt = make_uuid()
     u_parsed_cur = make_uuid()
     u_parsed_pay = make_uuid()
@@ -227,19 +229,21 @@ def build(
                     "UUID": u_screenshot,
                 },
             },
-            # Extract Text from Image (Apple Vision offline OCR)
+            # Extract Text from Image (WorkflowKit native OCR via WFImage)
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.extracttextfromimage",
                 "WFWorkflowActionParameters": {
-                    "AppIntentDescriptor": {
-                        "ActionRequiresAppInstallation": True,
-                        "AppIntentIdentifier": "extracttextfromimage",
-                        "BundleIdentifier": "com.apple.VisionAppIntents",
-                        "Name": "VisionAppIntents",
-                        "TeamIdentifier": "0000000000",
-                    },
                     "UUID": u_ocr,
-                    "imageFile": token_attachment(ref(u_screenshot, "Screenshot")),
+                    "WFImage": token_attachment(ref(u_screenshot, "Screenshot")),
+                },
+            },
+            # Combine recognized lines into a single string
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.text.combine",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_ocr_text,
+                    "WFTextSeparator": "New Lines",
+                    "text": token_attachment(ref(u_ocr, "Text from Image")),
                 },
             },
         ]
@@ -290,7 +294,7 @@ def build(
                                 {
                                     "WFItemType": 0,
                                     "WFKey": token_string("rawText"),
-                                    "WFValue": token_string(ref(u_ocr, "Extracted Text")),
+                                    "WFValue": token_string(ref(u_ocr_text, "Combined Text")),
                                 },
                             ]
                         },
@@ -305,6 +309,7 @@ def build(
                     "WFInput": token_attachment(ref(u_parse_resp, "Contents of URL")),
                 },
             },
+            get_dict_key_action(u_parsed_status, u_parse_dict, "Dictionary", "status"),
             get_dict_key_action(u_parsed_amt, u_parse_dict, "Dictionary", "amount"),
             get_dict_key_action(u_parsed_cur, u_parse_dict, "Dictionary", "currency"),
             get_dict_key_action(u_parsed_pay, u_parse_dict, "Dictionary", "paymentMethod"),
@@ -321,16 +326,17 @@ def build(
                 },
             },
             set_var_action("cat", ref(u_default_cat, "Text")),
-            # If amt has any value: 1-tap category picker showing recognized amount & currency
+            # If status == "ok": 1-tap category picker showing recognized amount & currency
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
                 "WFWorkflowActionParameters": {
                     "GroupingIdentifier": u_has_amt_group,
-                    "WFCondition": 100,  # Has Any Value
+                    "WFCondition": 99,  # Contains
+                    "WFConditionalActionString": "ok",
                     "WFControlFlowMode": 0,
                     "WFInput": {
                         "Type": "Variable",
-                        "Variable": token_attachment(var_ref("amt")),
+                        "Variable": token_attachment(ref(u_parsed_status, "Dictionary Value")),
                     },
                 },
             },

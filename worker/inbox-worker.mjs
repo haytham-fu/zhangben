@@ -7,7 +7,8 @@ const CORS_HEADERS = {
 
 const INBOX_PREFIX = 'inbox:';
 const INBOX_TTL_SECONDS = 60 * 60 * 24 * 90;
-const DEBUG_LAST_KEY = 'debug:last';
+const DEBUG_LAST_PARSE_KEY = 'debug:lastParse';
+const DEBUG_LAST_INBOX_KEY = 'debug:lastInbox';
 const DEBUG_TTL_SECONDS = 60 * 60 * 24;
 
 const CURRENCY_SYMBOLS = {
@@ -222,22 +223,24 @@ export function parseReceiptAmountWithCurrency(rawText) {
     if (isBalanceLine) continue;
 
     const hasPayKeyword =
-      /(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額|应付|應付|总计|總計|合計|合计|支付成功|交易成功|已支付|已付款|扣除|扣款)/.test(
+      /(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額|訂單金額|订单金额|应付|應付|总计|總計|合計|合计|支付成功|交易成功|已支付|已付款|扣除|扣款)/.test(
         line,
       );
     const prevHasPayKeyword =
       lineIdx > 0 &&
-      /(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額|应付|應付|支付成功|交易成功)/.test(lines[lineIdx - 1]);
+      /(?:实付|實付|实付款|實付款|付款金额|付款金額|支付金额|支付金額|消费金额|消費金額|訂單金額|订单金额|应付|應付|支付成功|交易成功)/.test(lines[lineIdx - 1]);
 
     const re =
-      /(?:(MOP\$?|M0P\$?|\bMOP\b|HK\s*\$|\bHKD\b|HKS(?=\s*\d)|HK5(?=\s*\d)|NT\$|\bTWD\b|US\$|\bUSD\b|S\$|\bSGD\b|\bRMB\b|\bCNY\b|\bCNH\b|\bEUR\b|\bGBP\b|\bJPY\b|JP¥|￥|¥|\$|€|£)\s*)?([+-]?)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{1,2}))?(?!\d)(?:\s*(澳门币|澳門幣|澳门元|澳門元|港币|港幣|港元|新台币|新台幣|人民币|人民幣|美元|欧元|歐元|日元|日圓|英镑|英鎊|新币|新加坡元|元|\bMOP\b|\bHKD\b|\bRMB\b|\bCNY\b|\bUSD\b|\bEUR\b|\bJPY\b|\bGBP\b|\bTWD\b|\bSGD\b))?/gi;
+      /([+-]?)\s*(?:(MOP\$?|M0P\$?|\bMOP\b|HK\s*\$|\bHKD\b|HKS(?=\s*\d)|HK5(?=\s*\d)|NT\$|\bTWD\b|US\$|\bUSD\b|S\$|\bSGD\b|\bRMB\b|\bCNY\b|\bCNH\b|\bEUR\b|\bGBP\b|\bJPY\b|JP¥|￥|¥|\$|€|£)\s*)?([+-]?)\s*(\d{1,3}(?:,\d{3})+|\d{1,6})(?:\.(\d{1,2}))?(?!\d)(?:\s*(澳门币|澳門幣|澳门元|澳門元|港币|港幣|港元|新台币|新台幣|人民币|人民幣|美元|欧元|歐元|日元|日圓|英镑|英鎊|新币|新加坡元|元|\bMOP\b|\bHKD\b|\bRMB\b|\bCNY\b|\bUSD\b|\bEUR\b|\bJPY\b|\bGBP\b|\bTWD\b|\bSGD\b))?/gi;
     let m;
     while ((m = re.exec(line)) !== null) {
-      const prefix = m[1] || '';
-      const sign = m[2] || '';
-      const intPart = m[3].replace(/,/g, '');
-      const decPart = m[4];
-      const suffix = m[5] || '';
+      const signBefore = m[1] || '';
+      const prefix = m[2] || '';
+      const signAfter = m[3] || '';
+      const sign = signBefore || signAfter;
+      const intPart = m[4].replace(/,/g, '');
+      const decPart = m[5];
+      const suffix = m[6] || '';
       const fullNumStr = decPart != null ? `${intPart}.${decPart}` : intPart;
       const value = Number(fullNumStr);
       if (!Number.isFinite(value) || value <= 0 || value > 999999) continue;
@@ -260,6 +263,7 @@ export function parseReceiptAmountWithCurrency(rawText) {
       else if (prevHasPayKeyword) score += 25;
       if (line.trim() === m[0].trim()) score += 15;
       if (/(?:优惠|優惠|立减|立減|折扣|满减|滿減|汇率|匯率|折合|约合|約合)/.test(line)) score -= 25;
+      if (/(?:Point|積分|积分|獎賞|奖赏)/i.test(line)) score -= 40;
 
       const tokenCurrency =
         currencyFromToken(prefix, `${line} ${text}`) ?? currencyFromToken(suffix, `${line} ${text}`);
@@ -324,10 +328,10 @@ export function inferPaymentMethod(rawPayment, rawText, categoryId) {
   if (categoryId === 'octopus_topup') return 'octopus';
   const text = String(rawText ?? '');
   if (/八达通|八達通|octopus/i.test(text)) return 'octopus';
+  if (/支付宝|Alipay|A\.\s*Point|花呗|余额宝/i.test(text)) return 'alipay';
   if (/微信支付|零钱通|零钱|WeChat\s*Pay|财付通/i.test(text)) return 'wechat';
-  if (/支付宝|Alipay|花呗|余额宝/i.test(text)) return 'alipay';
   if (/信用卡|Credit\s*Card|Visa|Mastercard|Apple\s*Pay|Amex/i.test(text)) return 'credit';
-  if (/银行卡|储蓄卡|借记卡|转数快|轉數快|FPS|银联|銀聯|BoC\s*Pay|PayMe|HSBC|Hang\s*Seng/i.test(text)) return 'bank';
+  if (/银行卡|储蓄卡|借记卡|转数快|轉數快|FPS|银联|銀聯|中國銀行|中国银行|BoC\s*Pay|PayMe|HSBC|Hang\s*Seng/i.test(text)) return 'bank';
   return 'other';
 }
 
@@ -335,7 +339,7 @@ export function extractMerchantNote(rawText) {
   const text = String(rawText ?? '');
   if (!text.trim()) return '';
   const patterns = [
-    /(?:收款方|商户名称|商戶名稱|商户|商戶|商家|商品说明|商品說明|消费商户|消費商戶)\s*[:：]\s*([^\n]{2,40})/,
+    /(?:收款方|商户名称|商戶名稱|商户|商戶|商家|商品说明|商品說明|消费商户|消費商戶)(?:\s*[:：]\s*|\s+)([^\n]{2,40})/,
     /向\s*([^\s\n]{2,24})\s*(?:付款|支付)/,
   ];
   for (const re of patterns) {
@@ -352,6 +356,7 @@ export function parseReceiptPayload(rawText) {
   const parsed = parseReceiptAmountWithCurrency(text);
   if (parsed.amount == null) {
     return {
+      status: 'empty',
       found: false,
       amount: '',
       currency: inferCurrency(null, text, '', null),
@@ -368,6 +373,7 @@ export function parseReceiptPayload(rawText) {
   const details = [payLabel, note].filter(Boolean).join(' · ');
   const detailSuffix = details ? `（${details}）` : '';
   return {
+    status: 'ok',
     found: true,
     amount: parsed.amount.toFixed(2),
     currency,
@@ -449,10 +455,10 @@ function isAuthorized(request, env, bodyToken = '') {
   };
 }
 
-async function saveDebugTrace(env, trace) {
+async function saveDebugTrace(env, key, trace) {
   if (!env?.INBOX_KV) return;
   try {
-    await env.INBOX_KV.put(DEBUG_LAST_KEY, JSON.stringify(trace), {
+    await env.INBOX_KV.put(key, JSON.stringify(trace), {
       expirationTtl: DEBUG_TTL_SECONDS,
     });
   } catch {
@@ -493,7 +499,7 @@ export default {
       if (path === '/parse') {
         const rawText = typeof body?.rawText === 'string' ? body.rawText : '';
         const result = parseReceiptPayload(rawText);
-        await saveDebugTrace(env, {
+        await saveDebugTrace(env, DEBUG_LAST_PARSE_KEY, {
           path: '/parse',
           at: new Date().toISOString(),
           status: 200,
@@ -514,7 +520,7 @@ export default {
       if (path === '/inbox') {
         const normalized = normalizeInboxPayload(body);
         if (!normalized.ok) {
-          await saveDebugTrace(env, {
+          await saveDebugTrace(env, DEBUG_LAST_INBOX_KEY, {
             path: '/inbox',
             at: new Date().toISOString(),
             status: 400,
@@ -534,7 +540,7 @@ export default {
           metadata: item,
           expirationTtl: INBOX_TTL_SECONDS,
         });
-        await saveDebugTrace(env, {
+        await saveDebugTrace(env, DEBUG_LAST_INBOX_KEY, {
           path: '/inbox',
           at: new Date().toISOString(),
           status: 200,
@@ -574,8 +580,15 @@ export default {
     }
 
     if (request.method === 'GET' && path === '/debug') {
-      const last = await env.INBOX_KV.get(DEBUG_LAST_KEY, 'json');
-      return jsonResponse({ ok: true, last: last ?? null });
+      const [lastParse, lastInbox] = await Promise.all([
+        env.INBOX_KV.get(DEBUG_LAST_PARSE_KEY, 'json'),
+        env.INBOX_KV.get(DEBUG_LAST_INBOX_KEY, 'json'),
+      ]);
+      return jsonResponse({
+        ok: true,
+        lastParse: lastParse ?? null,
+        lastInbox: lastInbox ?? null,
+      });
     }
 
     if (request.method === 'GET' && path === '/inbox') {
