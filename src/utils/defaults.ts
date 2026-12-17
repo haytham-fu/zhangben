@@ -57,6 +57,7 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'sundries', name: '日用品', bucket: 'special', icon: '🧴', allowPayment: true },
   { id: 'furniture', name: '家具电器', bucket: 'special', icon: '🛋️', allowPayment: true },
   { id: 'hobbies', name: '爱好/模型', bucket: 'special', icon: '🎮', allowPayment: true },
+  { id: 'snacks', name: '零食', bucket: 'special', icon: '🍪', allowOctopus: true, allowPayment: true },
   { id: 'income_aa', name: '室友AA', bucket: 'basic', icon: '🤝' },
   { id: 'income_cashback', name: '返现', bucket: 'basic', icon: '💸' },
   { id: 'income_other', name: '其他收入', bucket: 'basic', icon: '➕' },

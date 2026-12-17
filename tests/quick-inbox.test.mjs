@@ -182,12 +182,21 @@ test('worker resolveCategory handles special and topup categories correctly', ()
     kind: 'normal',
     label: '日用品',
   });
+  assert.deepEqual(resolveCategory('🍪 零食'), {
+    categoryId: 'snacks',
+    bucket: 'special',
+    kind: 'normal',
+    label: '零食',
+  });
   assert.deepEqual(resolveCategory('💳 八达通充值'), {
     categoryId: 'octopus_topup',
     bucket: 'basic',
     kind: 'topup',
     label: '八达通充值',
   });
+  const snacksDefault = defaults.DEFAULT_CATEGORIES.find((c) => c.id === 'snacks');
+  assert.equal(snacksDefault?.name, '零食');
+  assert.equal(snacksDefault?.bucket, 'special');
 });
 
 test('worker supports MOP, HKD, RMB and all 9 currencies via OCR auto-detect or explicit label', () => {
@@ -419,6 +428,13 @@ test('deepLink parses grocery and add URLs with offline payment text inference',
   assert.equal(addPrefill.paymentMethod, 'wechat');
   assert.equal(addPrefill.note, '拿铁');
 
+  const snackPrefill = deepLink.parseDeepLinkSearch(
+    '?action=add&amount=18.5&category=零食',
+  );
+  assert.equal(snackPrefill.action, 'add');
+  assert.equal(snackPrefill.amount, '18.5');
+  assert.equal(snackPrefill.categoryId, 'snacks');
+
   const relayGrocery = deepLink.parseDeepLinkSearch(
     '?action=grocery&amount=56.00&currency=HKD&payment=alipay&gsession=gt_abc123&inbox=https%3A%2F%2Fexample.workers.dev',
   );
@@ -471,23 +487,38 @@ test('quickInbox normalizes URLs and merges items idempotently with FX & categor
       note: '',
       createdAt: '2026-12-12T10:05:00.000Z',
     },
+    {
+      id: 'item-3',
+      date: '2026-12-12',
+      amount: 15,
+      currency: 'RMB',
+      categoryId: 'snacks',
+      bucket: 'special',
+      kind: 'normal',
+      paymentMethod: 'wechat',
+      note: '薯片',
+      createdAt: '2026-12-12T10:10:00.000Z',
+    },
   ];
 
   const first = quickInbox.mergeQuickInboxIntoState(baseState, incoming);
-  assert.equal(first.addedCount, 2);
-  assert.deepEqual(first.ackIds, ['item-1', 'item-2']);
+  assert.equal(first.addedCount, 3);
+  assert.deepEqual(first.ackIds, ['item-1', 'item-2', 'item-3']);
   const membershipTx = first.state.transactions.find((t) => t.id === 'quick-inbox:item-1');
   const topupTx = first.state.transactions.find((t) => t.id === 'quick-inbox:item-2');
+  const snacksTx = first.state.transactions.find((t) => t.id === 'quick-inbox:item-3');
   assert.equal(membershipTx.amountRmb, 45);
   assert.equal(membershipTx.isMonthly, true);
   assert.equal(membershipTx.bucket, 'special');
   assert.equal(topupTx.kind, 'topup');
+  assert.equal(snacksTx.categoryId, 'snacks');
+  assert.equal(snacksTx.bucket, 'special');
 
   // Re-merging the same items must not duplicate transactions, while still returning ackIds
   const second = quickInbox.mergeQuickInboxIntoState(first.state, incoming);
   assert.equal(second.addedCount, 0);
-  assert.equal(second.state.transactions.length, 2);
-  assert.deepEqual(second.ackIds, ['item-1', 'item-2']);
+  assert.equal(second.state.transactions.length, 3);
+  assert.deepEqual(second.ackIds, ['item-1', 'item-2', 'item-3']);
 });
 
 test('worker /grocery-session -> /grocery-submit relays full grocery items into PWA state', async () => {

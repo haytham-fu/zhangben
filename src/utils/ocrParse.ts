@@ -53,6 +53,7 @@ function guessCategory(text: string, isTopup: boolean): { categoryId: string; bu
   if (/空调|冷气|\bac\b/i.test(text)) return { categoryId: 'ac', bucket: 'basic' };
   if (/列车|巴士|地铁|交通|bus|mtr|ferry|tram|专线/i.test(text)) return { categoryId: 'transport', bucket: 'basic' };
   if (/咖啡|奶茶|茶饮|星巴克|coffee/i.test(text)) return { categoryId: 'coffee', bucket: 'basic' };
+  if (/零食|小吃|薯片|饼干|糖果|巧克力|甜品|蛋糕|冰淇淋|雪糕|snack/i.test(text)) return { categoryId: 'snacks', bucket: 'special' };
   if (/饭|餐|食|吃|食堂|餐厅|美食|超市买菜|买菜/i.test(text)) return { categoryId: 'food', bucket: 'basic' };
   if (/会员|spotify|netflix|youtube|apple\s*music/i.test(text)) return { categoryId: 'membership', bucket: 'special' };
   if (/模型|手办|hobby|爱好/i.test(text)) return { categoryId: 'hobbies', bucket: 'special' };

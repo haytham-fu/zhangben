@@ -279,10 +279,21 @@ export function normalizeSettings(raw: unknown): Settings {
 // Note: loadState wraps with ensureDeviceSettings for stable deviceId.
 
 function normalizeCategories(list: unknown): Category[] {
-  const imported = Array.isArray(list) && list.length > 0 ? (list as Category[]) : [];
+  const imported = Array.isArray(list) && list.length > 0 ? [...(list as Category[])] : [];
   const ids = new Set(imported.map((c) => c.id));
-  const base = [...imported, ...DEFAULT_CATEGORIES.filter((c) => !ids.has(c.id))];
-  return base.map((c) => {
+  for (const def of DEFAULT_CATEGORIES) {
+    if (ids.has(def.id)) continue;
+    const anchorId = def.bucket === 'special' ? 'other_special' : 'other_basic';
+    const anchorIdx =
+      def.id !== anchorId ? imported.findIndex((c) => c.id === anchorId) : -1;
+    if (anchorIdx >= 0) {
+      imported.splice(anchorIdx, 0, def);
+    } else {
+      imported.push(def);
+    }
+    ids.add(def.id);
+  }
+  return imported.map((c) => {
     if (c.id === 'membership') {
       return { ...c, name: '月度支出', icon: c.icon === '🎵' ? '📅' : c.icon || '📅' };
     }
