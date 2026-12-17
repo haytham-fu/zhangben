@@ -8,6 +8,8 @@ export interface DeepLinkAddPrefill {
   categoryId?: string;
   paymentMethod?: PaymentMethod;
   note: string;
+  grocerySession?: string;
+  inboxUrl?: string;
 }
 
 export interface ParsedPaymentText {
@@ -298,6 +300,19 @@ export function parseDeepLinkSearch(search: string): DeepLinkAddPrefill | null {
   const categoryId = parseCategoryId(params.get('category'));
   const paymentMethod = parsePaymentMethod(params.get('payment')) ?? parsedText?.paymentMethod;
   const note = (params.get('note') ?? '').trim() || parsedText?.note || '';
+  const rawSession = (params.get('gsession') ?? '').trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80);
+  const rawInbox = (params.get('inbox') ?? '').trim().slice(0, 500);
+  const inboxUrl = (() => {
+    if (!rawInbox) return undefined;
+    try {
+      const u = new URL(rawInbox);
+      const isLocal = u.protocol === 'http:' && (u.hostname === 'localhost' || u.hostname === '127.0.0.1');
+      if (u.protocol === 'https:' || isLocal) return u.origin;
+    } catch {
+      /* ignore invalid inbox url */
+    }
+    return undefined;
+  })();
 
   return {
     action,
@@ -306,6 +321,8 @@ export function parseDeepLinkSearch(search: string): DeepLinkAddPrefill | null {
     categoryId,
     paymentMethod,
     note,
+    grocerySession: rawSession || undefined,
+    inboxUrl,
   };
 }
 

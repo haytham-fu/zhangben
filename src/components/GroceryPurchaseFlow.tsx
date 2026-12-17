@@ -22,6 +22,7 @@ import {
   roundMoney,
 } from '../utils/grocery';
 import { PAYMENT_LABEL } from '../utils/payment';
+import { submitGroceryRelay } from '../utils/quickInbox';
 import { AmountInput } from './AmountInput';
 import { CapacityEstimatePanel } from './CapacityEstimatePanel';
 import { PantryBackfillSheet } from './PantryBackfillSheet';
@@ -49,13 +50,15 @@ export interface GroceryPrefill {
   currency?: Currency;
   paymentMethod?: PaymentMethod;
   note?: string;
+  grocerySession?: string;
+  inboxUrl?: string;
 }
 
 interface Props {
   store: Store;
   initialPrefill?: GroceryPrefill | null;
   onCancel: () => void;
-  onDone: () => void;
+  onDone: (message?: string) => void;
 }
 
 let draftKey = 0;
@@ -87,6 +90,7 @@ function emptyDraft(kind: GroceryKind, name: string, currency: Currency = 'RMB')
 
 export function GroceryPurchaseFlow({ store, initialPrefill = null, onCancel, onDone }: Props) {
   const { todayStr, wallets, addGroceryPurchase } = store;
+  const isRelayMode = Boolean(initialPrefill?.grocerySession && initialPrefill?.inboxUrl);
   const defaultCurrency: Currency = initialPrefill?.currency ?? 'RMB';
   const receiptTotal = (() => {
     const n = Number.parseFloat(initialPrefill?.amount ?? '');
@@ -210,7 +214,7 @@ export function GroceryPurchaseFlow({ store, initialPrefill = null, onCancel, on
     setStep('summary');
   }
 
-  function save() {
+  async function save() {
     if (savingRef.current) return;
     if (!fx.ready) return;
     if (validItems.length === 0) {
@@ -219,6 +223,35 @@ export function GroceryPurchaseFlow({ store, initialPrefill = null, onCancel, on
     }
     savingRef.current = true;
     setSaving(true);
+    if (isRelayMode) {
+      try {
+        const res = await submitGroceryRelay(
+          initialPrefill!.inboxUrl!,
+          initialPrefill!.grocerySession!,
+          {
+            date,
+            paymentMethod,
+            note: note.trim() || undefined,
+            items: validItems.map((it) => ({
+              name: it.name,
+              kind: it.kind,
+              amount: it.gross,
+              currency: it.currency,
+              rate: it.rate,
+              aaHalf,
+              meals: it.meals,
+            })),
+          },
+          store.settings.quickInboxToken,
+        );
+        onDone(res.message);
+      } catch (err) {
+        alert(err instanceof Error ? err.message : '同步到主屏幕账本失败，请重试');
+        savingRef.current = false;
+        setSaving(false);
+      }
+      return;
+    }
     addGroceryPurchase({
       date,
       paymentMethod,
@@ -258,6 +291,11 @@ export function GroceryPurchaseFlow({ store, initialPrefill = null, onCancel, on
 
         {step === 'items' && (
           <>
+            {isRelayMode && (
+              <p className="hint" style={{ marginTop: 0, marginBottom: 10 }}>
+                🔗 快捷指令买菜：填好保存后将自动同步到主屏幕「账本」的冰箱库存。
+              </p>
+            )}
             {receiptTotal != null && (
               <div className="migration-banner" role="status" style={{ marginBottom: 12 }}>
                 <span>
@@ -539,10 +577,14 @@ export function GroceryPurchaseFlow({ store, initialPrefill = null, onCancel, on
               </div>
             </div>
 
-            <p className="hint">保存后只增加食材库存；做饭选用食材时再计入支出。</p>
+            <p className="hint">
+              {isRelayMode
+                ? '保存后会同步入主屏幕「账本」冰箱库存；做饭选用食材时再计入支出。'
+                : '保存后只增加食材库存；做饭选用食材时再计入支出。'}
+            </p>
 
-            <button type="button" className="btn btn-primary btn-block" onClick={save} disabled={saving || !fx.ready}>
-              {saving ? '已入库' : fx.ready ? '确认食材入库' : '正在获取汇率…'}
+            <button type="button" className="btn btn-primary btn-block" onClick={() => void save()} disabled={saving || !fx.ready}>
+              {saving ? (isRelayMode ? '提交中…' : '已入库') : fx.ready ? '确认食材入库' : '正在获取汇率…'}
             </button>
             <button type="button" className="btn btn-ghost btn-block section-gap" onClick={() => setStep('items')}>
               返回修改

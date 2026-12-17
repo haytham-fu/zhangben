@@ -95,7 +95,7 @@ export default function App() {
     const pullInbox = async () => {
       if (inboxPullingRef.current) return;
       const now = Date.now();
-      if (now - inboxLastPullAtRef.current < 15_000) return;
+      if (now - inboxLastPullAtRef.current < 3_000) return;
       inboxPullingRef.current = true;
       inboxLastPullAtRef.current = now;
       try {

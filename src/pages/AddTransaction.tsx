@@ -311,6 +311,8 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
         currency: deepLink.currency,
         paymentMethod: deepLink.paymentMethod,
         note: deepLink.note,
+        grocerySession: deepLink.grocerySession,
+        inboxUrl: deepLink.inboxUrl,
       });
       setSubMode('grocery');
       onDeepLinkConsumed?.();
@@ -488,10 +490,10 @@ export function AddTransaction({ store, onDone, deepLink = null, onDeepLinkConsu
           setGroceryPrefill(null);
           setSubMode('main');
         }}
-        onDone={() => {
+        onDone={(msg) => {
           setGroceryPrefill(null);
           setSubMode('main');
-          setSuccessMessage('食材已加入冰箱库存');
+          setSuccessMessage(msg || '食材已加入冰箱库存');
           onDone();
         }}
       />

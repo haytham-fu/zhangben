@@ -8,7 +8,6 @@ import uuid
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-GROCERY_BASE = "https://haytham-fu.github.io/zhangben/?action=grocery&amount="
 
 COMMENT = (
     "【账本截屏快记】一键智能版\n"
@@ -177,8 +176,9 @@ def build(
 
     u_cat_text_2 = make_uuid()
     u_grocery_group = make_uuid()
-    u_enc_cur = make_uuid()
-    u_enc_note = make_uuid()
+    u_gsess_url = make_uuid()
+    u_gsess_resp = make_uuid()
+    u_gsess_dict = make_uuid()
     u_grocery_url = make_uuid()
     u_inbox_url = make_uuid()
     u_post_resp = make_uuid()
@@ -222,6 +222,11 @@ def build(
         f"{base_url}/parse"
         if static_mode
         else token_string(ref(u_parse_url, "URL"))
+    )
+    gsess_url_val = (
+        f"{base_url}/grocery-session"
+        if static_mode
+        else token_string(ref(u_gsess_url, "URL"))
     )
     inbox_url_val = (
         f"{base_url}/inbox"
@@ -471,7 +476,7 @@ def build(
                     "WFTextActionText": token_string(var_ref("cat")),
                 },
             },
-            # If cat contains "买菜": open web grocery flow with recognized params
+            # If cat contains "买菜": create single-use relay ticket via /grocery-session & open returned URL
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.conditional",
                 "WFWorkflowActionParameters": {
@@ -485,43 +490,93 @@ def build(
                     },
                 },
             },
-            {
-                "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
-                "WFWorkflowActionParameters": {
-                    "UUID": u_enc_cur,
-                    "WFEncodeMode": "Encode",
-                    "WFInput": token_string(var_ref("cur")),
-                },
-            },
-            {
-                "WFWorkflowActionIdentifier": "is.workflow.actions.urlencode",
-                "WFWorkflowActionParameters": {
-                    "UUID": u_enc_note,
-                    "WFEncodeMode": "Encode",
-                    "WFInput": token_string(ref(u_parsed_note, "Dictionary Value")),
-                },
-            },
+        ]
+    )
+
+    if not static_mode:
+        actions.append(
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.url",
                 "WFWorkflowActionParameters": {
-                    "UUID": u_grocery_url,
-                    "WFURLActionURL": token_string(
-                        GROCERY_BASE,
-                        var_ref("amt"),
-                        "&currency=",
-                        ref(u_enc_cur, "URL Encoded Text"),
-                        "&payment=",
-                        ref(u_parsed_pay, "Dictionary Value"),
-                        "&note=",
-                        ref(u_enc_note, "URL Encoded Text"),
-                    ),
+                    "UUID": u_gsess_url,
+                    "WFURLActionURL": token_string(ref(u_worker_url, "Text"), "/grocery-session"),
+                },
+            }
+        )
+
+    actions.extend(
+        [
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.downloadurl",
+                "WFWorkflowActionParameters": {
+                    "ShowHeaders": True,
+                    "UUID": u_gsess_resp,
+                    "WFHTTPBodyType": "JSON",
+                    "WFHTTPMethod": "POST",
+                    "WFURL": gsess_url_val,
+                    "WFHTTPHeaders": {
+                        "Value": {
+                            "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("Authorization"),
+                                    "WFValue": auth_header_token,
+                                }
+                            ]
+                        },
+                        "WFSerializationType": "WFDictionaryFieldValue",
+                    },
+                    "WFJSONValues": {
+                        "Value": {
+                            "WFDictionaryFieldValueItems": [
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("token"),
+                                    "WFValue": body_token_val,
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("amount"),
+                                    "WFValue": token_string(var_ref("amt")),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("currency"),
+                                    "WFValue": token_string(var_ref("cur")),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("paymentMethod"),
+                                    "WFValue": token_string(
+                                        ref(u_parsed_pay, "Dictionary Value")
+                                    ),
+                                },
+                                {
+                                    "WFItemType": 0,
+                                    "WFKey": token_string("note"),
+                                    "WFValue": token_string(
+                                        ref(u_parsed_note, "Dictionary Value")
+                                    ),
+                                },
+                            ]
+                        },
+                        "WFSerializationType": "WFDictionaryFieldValue",
+                    },
                 },
             },
+            {
+                "WFWorkflowActionIdentifier": "is.workflow.actions.detect.dictionary",
+                "WFWorkflowActionParameters": {
+                    "UUID": u_gsess_dict,
+                    "WFInput": token_attachment(ref(u_gsess_resp, "Contents of URL")),
+                },
+            },
+            get_dict_key_action(u_grocery_url, u_gsess_dict, "Dictionary", "url"),
             {
                 "WFWorkflowActionIdentifier": "is.workflow.actions.openurl",
                 "WFWorkflowActionParameters": {
                     "UUID": make_uuid(),
-                    "WFInput": token_attachment(ref(u_grocery_url, "URL")),
+                    "WFInput": token_attachment(ref(u_grocery_url, "Dictionary Value")),
                 },
             },
             # Otherwise: POST /inbox silently & show notification

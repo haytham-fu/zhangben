@@ -418,6 +418,13 @@ test('deepLink parses grocery and add URLs with offline payment text inference',
   assert.equal(addPrefill.categoryId, 'coffee');
   assert.equal(addPrefill.paymentMethod, 'wechat');
   assert.equal(addPrefill.note, '拿铁');
+
+  const relayGrocery = deepLink.parseDeepLinkSearch(
+    '?action=grocery&amount=56.00&currency=HKD&payment=alipay&gsession=gt_abc123&inbox=https%3A%2F%2Fexample.workers.dev',
+  );
+  assert.equal(relayGrocery.action, 'grocery');
+  assert.equal(relayGrocery.grocerySession, 'gt_abc123');
+  assert.equal(relayGrocery.inboxUrl, 'https://example.workers.dev');
 });
 
 test('quickInbox normalizes URLs and merges items idempotently with FX & category rules', () => {
@@ -481,4 +488,114 @@ test('quickInbox normalizes URLs and merges items idempotently with FX & categor
   assert.equal(second.addedCount, 0);
   assert.equal(second.state.transactions.length, 2);
   assert.deepEqual(second.ackIds, ['item-1', 'item-2']);
+});
+
+test('worker /grocery-session -> /grocery-submit relays full grocery items into PWA state', async () => {
+  const kv = makeMockKv();
+  const env = { INBOX_KV: kv, INBOX_TOKEN: 'relay-secret' };
+
+  const sessRes = await worker.fetch(
+    new Request('https://my-worker.workers.dev/grocery-session', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        token: 'relay-secret',
+        amount: '80.00',
+        currency: 'HKD',
+        paymentMethod: 'alipay',
+        note: '惠康',
+      }),
+    }),
+    env,
+  );
+  assert.equal(sessRes.status, 200);
+  const sessJson = await sessRes.json();
+  assert.equal(sessJson.ok, true);
+  assert.ok(sessJson.ticket.startsWith('gt_'));
+  assert.ok(sessJson.url.includes(`gsession=${sessJson.ticket}`));
+  assert.ok(sessJson.url.includes('inbox=https%3A%2F%2Fmy-worker.workers.dev'));
+
+  const submitRes = await worker.fetch(
+    new Request('https://my-worker.workers.dev/grocery-submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticket: sessJson.ticket,
+        date: '2026-12-17',
+        paymentMethod: 'alipay',
+        note: '惠康超市',
+        items: [
+          { name: '菜心', kind: 'veg', amount: 20, currency: 'HKD', rate: 0.9, aaHalf: false, meals: 2 },
+          { name: '鸡腿肉', kind: 'meat', amount: 60, currency: 'HKD', rate: 0.9, aaHalf: true, meals: 3 },
+        ],
+      }),
+    }),
+    env,
+  );
+  assert.equal(submitRes.status, 200);
+  const submitJson = await submitRes.json();
+  assert.equal(submitJson.ok, true);
+  assert.equal(submitJson.itemCount, 2);
+
+  // Single-use ticket must be invalidated after first submit
+  const replayRes = await worker.fetch(
+    new Request('https://my-worker.workers.dev/grocery-submit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ticket: sessJson.ticket,
+        items: [{ name: '菜心', kind: 'veg', amount: 20, currency: 'HKD', rate: 0.9, aaHalf: false, meals: 2 }],
+      }),
+    }),
+    env,
+  );
+  assert.equal(replayRes.status, 401);
+
+  // GET /inbox retrieves full groceryItems even though metadata has _full: true
+  const inboxRes = await worker.fetch(
+    new Request('https://my-worker.workers.dev/inbox', {
+      headers: { Authorization: 'Bearer relay-secret' },
+    }),
+    env,
+  );
+  assert.equal(inboxRes.status, 200);
+  const inboxJson = await inboxRes.json();
+  assert.equal(inboxJson.items.length, 1);
+  assert.equal(inboxJson.items[0].entryType, 'grocery');
+  assert.equal(inboxJson.items[0].groceryItems.length, 2);
+
+  // Merge into PWA state creates both groceries transaction and pantry items
+  const baseState = {
+    settings: defaults.DEFAULT_SETTINGS,
+    transactions: [],
+    categories: defaults.DEFAULT_CATEGORIES,
+    wallets: [],
+    pantryItems: [],
+  };
+  const merged = quickInbox.mergeQuickInboxIntoState(baseState, inboxJson.items);
+  assert.equal(merged.addedCount, 1);
+  assert.equal(merged.state.transactions.length, 1);
+  assert.equal(merged.state.transactions[0].isGroceryPurchase, true);
+  assert.equal(merged.state.transactions[0].amountRmb, 45);
+  assert.equal(merged.state.pantryItems.length, 2);
+  assert.equal(merged.state.pantryItems[0].costRmb, 18);
+  assert.equal(merged.state.pantryItems[1].costRmb, 27);
+  assert.equal(merged.state.pantryItems[1].costPerMeal, 9);
+
+  // Re-merge is idempotent
+  const remerged = quickInbox.mergeQuickInboxIntoState(merged.state, inboxJson.items);
+  assert.equal(remerged.addedCount, 0);
+  assert.equal(remerged.state.pantryItems.length, 2);
+
+  // Ack cleans KV
+  const ackRes = await worker.fetch(
+    new Request('https://my-worker.workers.dev/inbox/ack', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer relay-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: merged.ackIds }),
+    }),
+    env,
+  );
+  assert.equal(ackRes.status, 200);
+  assert.deepEqual(await ackRes.json(), { ok: true, acked: 1 });
 });

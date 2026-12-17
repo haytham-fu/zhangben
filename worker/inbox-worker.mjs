@@ -7,9 +7,31 @@ const CORS_HEADERS = {
 
 const INBOX_PREFIX = 'inbox:';
 const INBOX_TTL_SECONDS = 60 * 60 * 24 * 90;
+const GSESSION_PREFIX = 'gsession:';
+const GSESSION_TTL_SECONDS = 60 * 60 * 2;
+const WEB_BASE_URL = 'https://haytham-fu.github.io/zhangben/';
 const DEBUG_LAST_PARSE_KEY = 'debug:lastParse';
 const DEBUG_LAST_INBOX_KEY = 'debug:lastInbox';
 const DEBUG_TTL_SECONDS = 60 * 60 * 24;
+
+const VALID_GROCERY_KINDS = new Set([
+  'veg',
+  'meat',
+  'egg',
+  'staple',
+  'fruit',
+  'seasoning',
+  'seafood',
+  'dairy',
+  'frozen',
+  'snack',
+  'drink',
+  'beans',
+  'mushroom',
+  'bakery',
+  'ready',
+  'custom',
+]);
 
 const CURRENCY_SYMBOLS = {
   RMB: '¥',
@@ -488,7 +510,14 @@ export default {
       return jsonResponse({ ok: true });
     }
 
-    if (path !== '/parse' && path !== '/inbox' && path !== '/inbox/ack' && path !== '/debug') {
+    if (
+      path !== '/parse' &&
+      path !== '/inbox' &&
+      path !== '/inbox/ack' &&
+      path !== '/grocery-session' &&
+      path !== '/grocery-submit' &&
+      path !== '/debug'
+    ) {
       return errorResponse('Not Found', 404);
     }
 
@@ -500,9 +529,174 @@ export default {
         return errorResponse('请求体不是有效 JSON', 400);
       }
 
+      if (path === '/grocery-submit') {
+        if (!env?.INBOX_KV) {
+          return errorResponse('服务端未绑定 INBOX_KV', 500);
+        }
+        const ticket =
+          typeof body?.ticket === 'string'
+            ? body.ticket.trim().replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 80)
+            : '';
+        let authorized = false;
+        if (ticket) {
+          const session = await env.INBOX_KV.get(`${GSESSION_PREFIX}${ticket}`, 'json');
+          if (session && typeof session === 'object') {
+            authorized = true;
+          }
+        }
+        if (!authorized) {
+          const fallbackAuth = isAuthorized(
+            request,
+            env,
+            typeof body?.token === 'string' ? body.token : '',
+          );
+          if (!fallbackAuth.ok) {
+            return errorResponse('买菜会话已过期，请重新截屏触发快捷指令', 401);
+          }
+        }
+
+        const rawItems = Array.isArray(body?.items) ? body.items.slice(0, 50) : [];
+        const sanitizedItems = [];
+        let totalRmb = 0;
+        for (const raw of rawItems) {
+          if (!raw || typeof raw !== 'object') continue;
+          const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 40) : '';
+          const amount = typeof raw.amount === 'number' ? raw.amount : Number(raw.amount);
+          const rate = typeof raw.rate === 'number' ? raw.rate : Number(raw.rate ?? 1);
+          const meals = typeof raw.meals === 'number' ? raw.meals : Number(raw.meals);
+          if (
+            !name ||
+            !Number.isFinite(amount) ||
+            amount <= 0 ||
+            amount > 999999 ||
+            !Number.isFinite(rate) ||
+            rate <= 0 ||
+            !Number.isFinite(meals) ||
+            meals < 0.1 ||
+            meals > 1000
+          ) {
+            continue;
+          }
+          const kind =
+            typeof raw.kind === 'string' && VALID_GROCERY_KINDS.has(raw.kind)
+              ? raw.kind
+              : 'custom';
+          const currency = parseExplicitCurrency(raw.currency) ?? 'RMB';
+          const aaHalf = raw.aaHalf === true;
+          const itemCost = roundMoney((aaHalf ? amount / 2 : amount) * rate);
+          totalRmb = roundMoney(totalRmb + itemCost);
+          sanitizedItems.push({
+            name,
+            kind,
+            amount: roundMoney(amount),
+            currency,
+            rate,
+            aaHalf,
+            meals: Math.round(meals * 10) / 10,
+            ...(typeof raw.notes === 'string' && raw.notes.trim()
+              ? { notes: raw.notes.trim().slice(0, 80) }
+              : {}),
+          });
+        }
+
+        if (sanitizedItems.length === 0) {
+          return errorResponse('请至少填写一项有效的买菜食材', 400);
+        }
+
+        if (ticket) {
+          await env.INBOX_KV.delete(`${GSESSION_PREFIX}${ticket}`);
+        }
+
+        const date =
+          typeof body?.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(body.date.trim())
+            ? body.date.trim()
+            : shanghaiDateStr();
+        const paymentMethod = inferPaymentMethod(body?.paymentMethod, '', 'groceries');
+        const explicitNote =
+          typeof body?.note === 'string' ? body.note.trim().slice(0, 80) : '';
+        const names = sanitizedItems.map((it) => it.name).join('、');
+        const entryId = ticket || `g_${crypto.randomUUID()}`;
+        const entry = {
+          id: entryId,
+          entryType: 'grocery',
+          date,
+          amount: totalRmb,
+          currency: 'RMB',
+          categoryId: 'groceries',
+          bucket: 'basic',
+          kind: 'normal',
+          paymentMethod,
+          note: explicitNote || `买菜：${names}`.slice(0, 80),
+          groceryItems: sanitizedItems,
+          createdAt: new Date().toISOString(),
+        };
+
+        await env.INBOX_KV.put(`${INBOX_PREFIX}${entry.id}`, JSON.stringify(entry), {
+          metadata: { _full: true },
+          expirationTtl: INBOX_TTL_SECONDS,
+        });
+        await saveDebugTrace(env, DEBUG_LAST_INBOX_KEY, {
+          path: '/grocery-submit',
+          at: new Date().toISOString(),
+          status: 200,
+          rawTextLen: 0,
+          rawTextPreview: entry.note,
+          found: true,
+          amount: String(totalRmb),
+          currency: 'RMB',
+          paymentMethod,
+        });
+
+        return jsonResponse({
+          ok: true,
+          id: entry.id,
+          itemCount: sanitizedItems.length,
+          message: `已提交买菜入库（${sanitizedItems.length} 项食材），打开主屏幕账本将自动入库`,
+        });
+      }
+
       const auth = isAuthorized(request, env, typeof body?.token === 'string' ? body.token : '');
       if (!auth.ok) {
         return errorResponse(auth.error, auth.status);
+      }
+
+      if (path === '/grocery-session') {
+        if (!env?.INBOX_KV) {
+          return errorResponse('服务端未绑定 INBOX_KV', 500);
+        }
+        const amountNum = parseAmountCandidate(body?.amount);
+        const currency = inferCurrency(body?.currency, body?.rawText ?? '', 'groceries', null);
+        const paymentMethod = inferPaymentMethod(body?.paymentMethod, body?.rawText ?? '', 'groceries');
+        const note = typeof body?.note === 'string' ? body.note.trim().slice(0, 80) : '';
+        const ticket = `gt_${crypto.randomUUID().replace(/-/g, '')}`;
+
+        await env.INBOX_KV.put(
+          `${GSESSION_PREFIX}${ticket}`,
+          JSON.stringify({
+            createdAt: new Date().toISOString(),
+            amount: amountNum != null ? amountNum.toFixed(2) : '',
+            currency,
+            paymentMethod,
+            note,
+          }),
+          { expirationTtl: GSESSION_TTL_SECONDS },
+        );
+
+        const params = new URLSearchParams({
+          action: 'grocery',
+          gsession: ticket,
+          inbox: url.origin,
+          currency,
+        });
+        if (amountNum != null) params.set('amount', amountNum.toFixed(2));
+        if (paymentMethod && paymentMethod !== 'none') params.set('payment', paymentMethod);
+        if (note) params.set('note', note);
+
+        return jsonResponse({
+          ok: true,
+          ticket,
+          url: `${WEB_BASE_URL}?${params.toString()}`,
+        });
       }
 
       if (path === '/parse') {
@@ -606,7 +800,7 @@ export default {
       do {
         const page = await env.INBOX_KV.list({ prefix: INBOX_PREFIX, cursor });
         for (const key of page.keys) {
-          if (key.metadata && typeof key.metadata === 'object') {
+          if (key.metadata && typeof key.metadata === 'object' && !key.metadata._full) {
             items.push(key.metadata);
           } else {
             const val = await env.INBOX_KV.get(key.name, 'json');
